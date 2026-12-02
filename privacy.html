@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="vi" data-title-en="Privacy policy: PG Auto Health" data-desc-en="How the PG Auto Health Android app handles your vehicle data, your service log and Google Play purchases.">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chính sách quyền riêng tư: PG Auto Health</title>
+<meta name="description" content="Cách ứng dụng Android PG Auto Health xử lý dữ liệu xe, sổ bảo dưỡng và giao dịch mua trên Google Play.">
+<link rel="icon" href="assets/img/logo_icon.png" type="image/png">
+<meta name="theme-color" content="#05080d">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root { --bg: #05080d; --surface: #0e1723; --ink: #eef3f6; --text: #c9d3dc; --muted: #93a2b2; --line: rgb(255 255 255 / .1); --teal: #34e0b0; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 400 17px/1.7 "Be Vietnam Pro", system-ui, sans-serif; }
+  a { color: var(--teal); text-underline-offset: 3px; } .logo { color: var(--ink) !important; }
+  a:focus-visible, button:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+  header { position: sticky; top: 0; background: rgb(5 8 13 / .9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); z-index: 2; }
+  .bar { max-width: 1280px; margin: 0 auto; padding: 0 24px; height: 64px; display: flex; align-items: center; gap: 16px; }
+  .logo { display: inline-flex; align-items: center; gap: 10px; font-weight: 500; font-size: 19px; color: var(--ink); text-decoration: none; min-height: 44px; }
+  .logo img { width: 28px; height: 28px; border-radius: 7px; }
+  .sp { flex: 1; }
+  .lang-btn { min-width: 44px; height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink); font: 500 15px/1 inherit; font-family: inherit; cursor: pointer; }
+  .back { display: inline-flex; align-items: center; min-height: 44px; font-weight: 500; }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 96px; }
+  h1 { font-size: clamp(32px, 4vw, 48px); line-height: 1.1; letter-spacing: -0.03em; font-weight: 500; color: var(--ink); margin: 0 0 16px; }
+  h2 { font-size: 21px; line-height: 1.35; font-weight: 500; color: var(--ink); margin: 40px 0 8px; }
+  .meta { color: var(--muted); font-size: 15px; margin: 0 0 8px; }
+  ul { padding-left: 22px; } li { margin: 6px 0; }
+  code { font-size: 15px; background: var(--surface); padding: 1px 6px; border-radius: 6px; }
+  footer { border-top: 1px solid var(--line); }
+  footer .bar { height: auto; padding-block: 24px; font-size: 14px; color: var(--muted); flex-wrap: wrap; }
+  @media (max-width: 639px) { body { font-size: 16px; } main { padding-top: 32px; } .back { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <a class="logo" href="index.html"><img src="assets/img/logo_icon.png" alt="" width="28" height="28">PG Auto Health</a>
+    <span class="sp"></span>
+    <a class="back" href="index.html" data-en="Back to the app page">Về trang giới thiệu</a>
+    <button class="lang-btn" type="button" data-lang-toggle aria-label="Switch to English" data-en-aria-label="Chuyển sang tiếng Việt" lang="en">EN</button>
+  </div>
+</header>
+<main>
+  <h1 data-en="Privacy policy">Chính sách quyền riêng tư</h1>
+  <p class="meta" data-en="PG Auto Health · effective 2 December 2026 · developer: Phạm Gia · contact: &lt;a href=&quot;mailto:phamgiamediajsc@gmail.com&quot;&gt;phamgiamediajsc@gmail.com&lt;/a&gt;">PG Auto Health · có hiệu lực từ 02/12/2026 · nhà phát triển: Phạm Gia · liên hệ: <a href="mailto:phamgiamediajsc@gmail.com">phamgiamediajsc@gmail.com</a></p>
+
+  <h2 data-en="1. What the app does">1. Ứng dụng làm gì</h2>
+  <p data-en="PG Auto Health (package &lt;code&gt;vn.phamgia.autohealth&lt;/code&gt;) connects to an ELM327 OBD-II adapter over Bluetooth to read vehicle data and fault codes, remind you of service, track fuel use and alert you while driving.">PG Auto Health (mã gói <code>vn.phamgia.autohealth</code>) kết nối với bộ đọc OBD-II ELM327 qua Bluetooth để đọc thông số xe, mã lỗi, nhắc bảo dưỡng, theo dõi nhiên liệu và cảnh báo khi lái.</p>
+
+  <h2 data-en="2. Data the app handles">2. Dữ liệu được xử lý</h2>
+  <ul>
+    <li data-en="&lt;b&gt;Vehicle data&lt;/b&gt; (speed, RPM, temperatures, voltage, fault codes, VIN, distance, fuel): read from the adapter and &lt;b&gt;stored only on your device&lt;/b&gt;."><b>Dữ liệu xe</b> (tốc độ, vòng tua, nhiệt độ, điện áp, mã lỗi, VIN, km, nhiên liệu): đọc từ bộ OBD và <b>chỉ lưu trên máy của bạn</b>.</li>
+    <li data-en="&lt;b&gt;Service log, fill-ups and settings&lt;/b&gt; you enter: stored only on your device."><b>Sổ bảo dưỡng, đổ nhiên liệu, cài đặt</b> do bạn nhập: chỉ lưu trên máy.</li>
+    <li data-en="&lt;b&gt;Device code&lt;/b&gt; (from ANDROID_ID, only in versions distributed outside Google Play): used to check the licence on the device; sent only when you press “Send code” yourself."><b>Mã máy</b> (từ ANDROID_ID, chỉ ở bản phát hành ngoài CH Play): dùng để kiểm tra license ngay trên máy; chỉ gửi đi khi chính bạn bấm “Gửi mã”.</li>
+  </ul>
+  <p data-en="The app has &lt;b&gt;no&lt;/b&gt; server of its own, does &lt;b&gt;not&lt;/b&gt; collect location, contacts or photos, and shows &lt;b&gt;no&lt;/b&gt; ads.">Ứng dụng <b>không</b> có máy chủ riêng, <b>không</b> thu thập vị trí, danh bạ, ảnh, và <b>không</b> có quảng cáo.</p>
+
+  <h2 data-en="3. Buying PRO on Google Play">3. Mua PRO qua Google Play</h2>
+  <p data-en="In the version from Google Play, the PRO purchase is handled by Google Play. We do not receive or store your card or payment account details. Google handles transaction data under the &lt;a href=&quot;https://policies.google.com/privacy&quot;&gt;Google Privacy Policy&lt;/a&gt;.">Ở bản tải từ CH Play, việc mua PRO do Google Play xử lý. Chúng tôi không nhận và không lưu thông tin thẻ hay tài khoản thanh toán của bạn. Google xử lý dữ liệu giao dịch theo <a href="https://policies.google.com/privacy">Chính sách quyền riêng tư của Google</a>.</p>
+
+  <h2 data-en="4. Sharing">4. Chia sẻ dữ liệu</h2>
+  <p data-en="We do not sell or share your data. When you choose Export or Send report (CSV, log), the data goes to the app you pick (Zalo, Gmail, Drive…) and is then covered by that app’s policy.">Chúng tôi không bán và không chia sẻ dữ liệu của bạn. Khi bạn chủ động bấm Xuất / Gửi báo cáo (CSV, nhật ký), dữ liệu được chuyển tới ứng dụng bạn chọn (Zalo, Gmail, Drive…) và từ đó chịu chính sách của ứng dụng đó.</p>
+
+  <h2 data-en="5. Permissions">5. Quyền ứng dụng sử dụng</h2>
+  <ul>
+    <li data-en="&lt;b&gt;Bluetooth (nearby devices)&lt;/b&gt;: connect to the ELM327 adapter."><b>Bluetooth (kết nối thiết bị lân cận)</b>: kết nối bộ OBD ELM327.</li>
+    <li data-en="&lt;b&gt;Foreground service (connected device)&lt;/b&gt;: keep the adapter connected for alerts and distance while you use another app (such as Waze)."><b>Dịch vụ chạy nền (thiết bị đã kết nối)</b>: giữ kết nối với bộ OBD để cảnh báo và ghi km khi bạn dùng app khác (vd. Waze).</li>
+    <li data-en="&lt;b&gt;Display over other apps&lt;/b&gt;: the floating window with speed and alerts over a navigation app."><b>Hiển thị trên ứng dụng khác</b>: cửa sổ nổi hiện tốc độ / cảnh báo trên ứng dụng dẫn đường.</li>
+    <li data-en="&lt;b&gt;Notifications&lt;/b&gt; and &lt;b&gt;run at start-up&lt;/b&gt;: service reminders and auto-connect when the engine starts (only if you turn it on)."><b>Thông báo</b>, <b>chạy khi khởi động</b>: báo hạn bảo dưỡng, tự kết nối khi nổ máy (chỉ khi bạn bật).</li>
+  </ul>
+
+  <h2 data-en="6. Keeping and deleting data">6. Lưu giữ và xóa dữ liệu</h2>
+  <p data-en="Data lives in the app’s storage on your device. Uninstalling the app or clearing its data in Android settings deletes all of it. You can back up and restore it in the app’s Settings.">Dữ liệu nằm trong bộ nhớ ứng dụng trên máy bạn. Gỡ ứng dụng hoặc xóa dữ liệu ứng dụng trong Cài đặt Android sẽ xóa toàn bộ. Bạn có thể sao lưu / khôi phục trong mục Cài đặt của app.</p>
+
+  <h2 data-en="7. Children">7. Trẻ em</h2>
+  <p data-en="The app is meant for adult drivers and is not directed at children under 13.">Ứng dụng dành cho người lái xe trưởng thành, không hướng tới trẻ em dưới 13 tuổi.</p>
+
+  <h2 data-en="8. Driving safely">8. An toàn khi lái xe</h2>
+  <p data-en="Do not operate the app while driving. Information in the app is for reference only and does not replace a technician’s inspection.">Không thao tác ứng dụng khi đang lái. Thông tin trong app chỉ mang tính tham khảo, không thay thế kiểm tra của kỹ thuật viên.</p>
+
+  <h2 data-en="9. Changes">9. Thay đổi</h2>
+  <p data-en="When this policy changes, we update this page and the effective date at the top.">Khi chính sách thay đổi, chúng tôi cập nhật trang này và ngày hiệu lực ở đầu trang.</p>
+</main>
+<footer>
+  <div class="bar"><span>&copy; 2026 Phạm Gia</span><span class="sp"></span><a href="index.html">PG Auto Health</a></div>
+</footer>
+<script src="lang.js"></script>
+</body>
+</html>

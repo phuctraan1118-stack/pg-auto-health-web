@@ -439,3 +439,9 @@ h1, .statement__h { letter-spacing: -0.03em; }
 h2 { letter-spacing: -0.025em; }
 h1, h2, .statement__h, .wordmark { font-weight: 700; }
 h3 { font-weight: 600; }
+
+/* PRO trial + monthly price */
+.plan h3 { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.trial { display: inline-flex; align-items: center; height: 26px; padding: 0 11px; border-radius: 99px; background: rgb(52 224 176 / .14); color: var(--teal); font: 600 13px/1 var(--font); letter-spacing: 0; }
+.plan__price small { font-size: .45em; font-weight: 500; color: var(--mute); letter-spacing: 0; margin-left: 4px; }
+.plan__terms { color: var(--mute); font-size: 14px; line-height: 1.55; margin-top: -4px; }

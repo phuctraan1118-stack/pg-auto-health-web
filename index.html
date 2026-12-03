@@ -17,10 +17,12 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/site.css">
+<script>document.documentElement.classList.add("fx")</script>
 </head>
 <body>
 <a class="skip" href="#top" data-en="Skip to content">Đến nội dung</a>
 
+<div class="progress" aria-hidden="true"></div>
 <header class="nav">
   <div class="wrap nav__bar">
     <a class="brand" href="#top"><img src="assets/img/logo_icon.png" alt="" width="30" height="30"><span>PG Auto Health</span></a>
@@ -33,7 +35,7 @@
     </nav>
     <div class="nav__end">
       <button class="lang" type="button" data-lang-toggle aria-label="Switch to English" data-en-aria-label="Chuyển sang tiếng Việt" lang="en">EN</button>
-      <a class="btn btn--light nav__cta" href="https://play.google.com/store/apps/details?id=vn.phamgia.autohealth" data-en="Get it on Google Play">Tải trên Google Play</a>
+      <a class="btn btn--light nav__cta" href="#tai-app" data-en="Get the app">Tải ứng dụng</a>
       <button class="menu" type="button" aria-expanded="false" aria-controls="sheet" aria-label="Mở menu" data-en-aria-label="Open menu"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7h14M3 13h14"/></svg></button>
     </div>
   </div>
@@ -43,7 +45,7 @@
     <a href="#cua-so-noi" data-en="Overlay">Cửa sổ nổi</a>
     <a href="#gia" data-en="Pricing">Giá</a>
     <a href="#hoi-dap" data-en="FAQ">Hỏi đáp</a>
-    <a class="btn btn--light" href="https://play.google.com/store/apps/details?id=vn.phamgia.autohealth" data-en="Get it on Google Play">Tải trên Google Play</a>
+    <a class="btn btn--light" href="#tai-app" data-en="Get the app">Tải ứng dụng</a>
   </div>
 </header>
 
@@ -51,21 +53,20 @@
   <!-- HERO -->
   <section class="hero" aria-labelledby="hero-h">
     <div class="hero__glow" aria-hidden="true"></div>
+    <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
     <div class="wrap hero__inner">
       <div class="hero__copy enter">
-        <p class="eyebrow"><span class="dot"></span><span data-en="For Android head units and phones · Android 6.0+">Cho màn Android ô tô và điện thoại · Android 6.0+</span></p>
+        <p class="eyebrow"><span class="dot"></span><span data-en="Android head units and phones · iPhone coming soon">Màn Android ô tô và điện thoại · iPhone sắp ra mắt</span></p>
         <h1 id="hero-h" data-en="Car health over OBD‑II, &lt;span&gt;on your Android screen.&lt;/span&gt;">Sức khỏe ô tô qua OBD‑II, <span>ngay trên màn Android.</span></h1>
         <p class="lead" data-en="Plug an ELM327 Bluetooth adapter into your car. PG Auto Health reads fault codes, tracks service by distance and speaks alerts while you drive.">Cắm bộ ELM327 Bluetooth vào xe. PG Auto Health đọc mã lỗi, nhắc bảo dưỡng theo km và cảnh báo bằng giọng nói khi bạn đang lái.</p>
-        <div class="actions">
-          <a class="btn btn--accent" href="https://play.google.com/store/apps/details?id=vn.phamgia.autohealth"><svg class="gp" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2.8v18.4c0 .4.4.6.7.4L20.6 12.5a.6.6 0 0 0 0-1L4.7 2.4c-.3-.2-.7 0-.7.4z"/></svg><span data-en="Get it on Google Play">Tải trên Google Play</span></a>
-          <a class="btn btn--ghost" href="#tinh-nang" data-en="See the features">Xem tính năng</a>
-        </div>
+        <div class="stores stores--hero"><a class="store store--play" href="https://play.google.com/store/apps/details?id=vn.phamgia.autohealth" aria-label="Tải PG Auto Health trên Google Play" data-en-aria-label="Get PG Auto Health on Google Play"><svg class="store__ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M1.337.924a1.486 1.486 0 0 0-.112.568v21.017c0 .217.045.419.124.6l11.155-11.087L1.337.924z"/><path fill="#34A853" d="M13.544 10.989l3.258-3.238L3.45.195a1.466 1.466 0 0 0-.946-.179l11.04 10.973z"/><path fill="#FBBC04" d="M22.018 13.298l-3.919 2.218-3.515-3.493 3.543-3.521 3.891 2.202a1.49 1.49 0 0 1 0 2.594z"/><path fill="#EA4335" d="M13.544 13.056l-11 10.933c.298.036.612-.016.906-.183l13.324-7.54-3.23-3.21z"/></svg><span class="store__txt"><small data-en="GET IT ON">TẢI NỘI DUNG TRÊN</small><b>Google Play</b></span></a><div class="store store--apple" role="img" aria-label="Sắp có trên App Store" data-en-aria-label="Coming soon on the App Store"><svg class="store__ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg><span class="store__txt"><small data-en="Coming soon on the">Sắp có trên</small><b>App Store</b></span><em class="soon" data-en="Soon">Sắp ra mắt</em></div></div>
+        <a class="scrolldown" href="#tinh-nang" data-en="See the features">Xem tính năng</a>
       </div>
 
-      <div class="unit enter enter--late" role="img" aria-label="Bảng lái PG Auto Health ở chế độ DEMO trên màn Android ô tô: 62 km/h, 1.850 vòng/phút và nhắc còn 820 km đến hạn thay dầu" data-en-aria-label="PG Auto Health cockpit in DEMO mode on an Android head unit: 62 km/h, 1,850 rpm and a reminder that the oil change is due in 820 km">
+      <div class="unit-stage enter enter--late"><div class="unit" role="img" aria-label="Bảng lái PG Auto Health ở chế độ DEMO trên màn Android ô tô: 62 km/h, 1.850 vòng/phút và nhắc còn 820 km đến hạn thay dầu" data-en-aria-label="PG Auto Health cockpit in DEMO mode on an Android head unit: 62 km/h, 1,850 rpm and a reminder that the oil change is due in 820 km">
         <div class="unit__bezel" aria-hidden="true">
           <div class="unit__screen app">
-            <div class="app__bar"><img src="assets/img/logo_icon.png" alt=""><b class="hide-sm">PG Auto Health</b><span class="chip chip--blue">DEMO</span><span class="sp"></span><span class="hide-sm" data-en="Petrol car">Xe xăng</span><span class="chip chip--ok" data-en="OBD connected">OBD đã kết nối</span><span class="clock">17:24</span></div>
+            <div class="app__bar"><img src="assets/img/logo_icon.png" alt=""><b class="hide-sm">PG Auto Health</b><span class="chip chip--blue">DEMO</span><span class="sp"></span><span class="hide-sm" data-en="Petrol car">Xe xăng</span><span class="chip chip--ok" data-en="OBD connected">OBD đã kết nối</span><span class="clock" data-clock>17:24</span></div>
             <div class="cockpit">
               <div class="rail">
                 <i class="on"><svg viewBox="0 0 20 20"><path d="M3 13a7 7 0 1 1 14 0"/><path d="M10 13l3.5-4"/></svg></i>
@@ -77,8 +78,8 @@
               <div class="cockpit__main">
                 <div class="toast"><svg viewBox="0 0 20 20"><path d="M4 8v4h3l4 3V5L7 8z"/><path d="M14 7.5a3.5 3.5 0 0 1 0 5"/><path d="M16 5.5a6.5 6.5 0 0 1 0 9"/></svg><span data-en="820 km left until the oil change">Còn 820 km đến hạn thay dầu máy</span><small data-en="Read aloud">Đã đọc bằng giọng nói</small></div>
                 <div class="dash">
-                  <div class="gauge"><svg viewBox="0 0 120 120"><circle class="trk" cx="60" cy="60" r="50"/><circle class="val" cx="60" cy="60" r="50" style="--v:73"/></svg><div><strong>62</strong><span>km/h</span></div></div>
-                  <div class="gauge"><svg viewBox="0 0 120 120"><circle class="trk" cx="60" cy="60" r="50"/><circle class="val" cx="60" cy="60" r="50" style="--v:62"/></svg><div><strong>1.850</strong><span data-en="rpm">vòng/phút</span></div></div>
+                  <div class="gauge"><svg viewBox="0 0 120 120"><circle class="trk" cx="60" cy="60" r="50"/><circle class="val" cx="60" cy="60" r="50" style="--v:73" data-gauge="spd"/></svg><div><strong data-live="spd">62</strong><span>km/h</span></div></div>
+                  <div class="gauge"><svg viewBox="0 0 120 120"><circle class="trk" cx="60" cy="60" r="50"/><circle class="val" cx="60" cy="60" r="50" style="--v:62" data-gauge="rpm"/></svg><div><strong data-live="rpm">1.850</strong><span data-en="rpm">vòng/phút</span></div></div>
                   <div class="tiles">
                     <div><span data-en="Coolant">Nước làm mát</span><b>91<small>°C</small></b></div>
                     <div><span data-en="Charging">Điện áp sạc</span><b>14,2<small>V</small></b></div>
@@ -90,10 +91,13 @@
             </div>
           </div>
         </div>
-      </div>
+      </div></div>
     </div>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="gg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#34e0b0"/><stop offset=".7" stop-color="#6cb6ff"/><stop offset="1" stop-color="#f5b25c"/></linearGradient></defs></svg>
   </section>
+
+  <!-- MARQUEE -->
+  <div class="marquee" aria-label="Điểm nổi bật" data-en-aria-label="Highlights"><div class="marquee__track"><ul><li>ELM327 Bluetooth</li><li>CAN · ISO 15765-4</li><li>K-line · ISO 9141-2</li><li>KWP2000</li><li>J1850</li><li data-en="Voice alerts">Cảnh báo giọng nói</li><li data-en="Service log by distance">Sổ bảo dưỡng theo km</li><li data-en="Floating window over Waze">Cửa sổ nổi trên Waze</li><li data-en="14 languages">14 ngôn ngữ</li><li data-en="No ads">Không quảng cáo</li><li data-en="Data stays on your device">Dữ liệu chỉ lưu trên máy</li></ul><ul aria-hidden="true"><li>ELM327 Bluetooth</li><li>CAN · ISO 15765-4</li><li>K-line · ISO 9141-2</li><li>KWP2000</li><li>J1850</li><li data-en="Voice alerts">Cảnh báo giọng nói</li><li data-en="Service log by distance">Sổ bảo dưỡng theo km</li><li data-en="Floating window over Waze">Cửa sổ nổi trên Waze</li><li data-en="14 languages">14 ngôn ngữ</li><li data-en="No ads">Không quảng cáo</li><li data-en="Data stays on your device">Dữ liệu chỉ lưu trên máy</li></ul></div></div>
 
   <!-- STATEMENT + FACTS -->
   <section class="section statement" aria-labelledby="st-h">
@@ -101,8 +105,8 @@
       <h2 id="st-h" class="statement__h" data-en="Know what your car needs &lt;span&gt;before a warning light comes on.&lt;/span&gt;">Biết xe cần gì <span>trước khi đèn báo bật sáng.</span></h2>
       <dl class="facts">
         <div><dt data-en="OBD-II protocol families">Nhóm giao thức OBD-II</dt><dd>CAN · K-line<br>KWP2000 · J1850</dd></div>
-        <div><dt data-en="Interface languages">Ngôn ngữ giao diện</dt><dd>14</dd></div>
-        <div><dt data-en="Service reminder ahead of due">Báo trước hạn bảo dưỡng</dt><dd>1.000 km</dd></div>
+        <div><dt data-en="Interface languages">Ngôn ngữ giao diện</dt><dd><span data-count="14">14</span></dd></div>
+        <div><dt data-en="Service reminder ahead of due">Báo trước hạn bảo dưỡng</dt><dd><span data-count="1000">1.000</span> km</dd></div>
         <div><dt data-en="Ads, accounts, servers">Quảng cáo, tài khoản, máy chủ</dt><dd data-en="None">Không có</dd></div>
       </dl>
     </div>
@@ -130,7 +134,7 @@
         </div>
         <div class="win__open" aria-hidden="true">
           <p class="mono-label" data-en="Engine oil">Thay dầu máy</p>
-          <div class="big"><strong>820</strong><span>km</span></div>
+          <div class="big"><strong data-count="820">820</strong><span>km</span></div>
           <p class="muted" data-en="until due · reminder at 1,000 km">đến hạn · báo trước 1.000 km</p>
           <div class="prog"><i></i></div>
           <div class="kv">
@@ -208,7 +212,7 @@
           </div>
           <div class="tile__vis" aria-hidden="true">
             <div class="mini app">
-              <svg class="spark" viewBox="0 0 300 70" preserveAspectRatio="none"><path class="f" d="M0 50 L20 46 40 48 60 38 80 30 100 34 120 22 140 26 160 18 180 28 200 24 220 36 240 30 260 40 280 34 300 38 V70 H0Z"/><path d="M0 50 L20 46 40 48 60 38 80 30 100 34 120 22 140 26 160 18 180 28 200 24 220 36 240 30 260 40 280 34 300 38"/></svg>
+              <svg class="spark" viewBox="0 0 300 70" preserveAspectRatio="none"><path class="f" d="M0 50 L20 46 40 48 60 38 80 30 100 34 120 22 140 26 160 18 180 28 200 24 220 36 240 30 260 40 280 34 300 38 V70 H0Z"/><path class="ln" pathLength="1" d="M0 50 L20 46 40 48 60 38 80 30 100 34 120 22 140 26 160 18 180 28 200 24 220 36 240 30 260 40 280 34 300 38"/></svg>
               <div class="live"><span data-en="Fuel trim">Fuel trim</span><b>+2,3 %</b></div>
               <div class="live"><span data-en="Oil temp">Nhiệt độ dầu</span><b class="na" data-en="Not supported">Xe không hỗ trợ</b></div>
             </div>
@@ -248,8 +252,9 @@
           <rect width="600" height="520" fill="#0b1420"/>
           <g stroke="#16263a" fill="none"><path d="M0 120 L600 60 M0 330 L600 260 M120 0 L170 520 M380 0 L430 520 M0 460 L600 420" stroke-width="22"/><path d="M0 210 Q300 190 600 160 M260 0 Q280 260 300 520" stroke-width="12"/></g>
           <rect x="190" y="140" width="160" height="90" rx="8" fill="#0f2028"/><rect x="450" y="300" width="120" height="80" rx="8" fill="#0f2028"/>
-          <path d="M150 520 L162 370 Q170 305 230 297 L400 272 Q425 268 420 232 L408 90" stroke="#3d8bff" stroke-width="9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="160" cy="400" r="13" fill="#3d8bff" stroke="#0b1420" stroke-width="5"/>
+          <path d="M150 520 L162 370 Q170 305 230 297 L400 272 Q425 268 420 232 L408 90" id="route-bg" stroke="#3d8bff" stroke-opacity=".25" stroke-width="9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+          <path id="route" class="route" pathLength="1" d="M150 520 L162 370 Q170 305 230 297 L400 272 Q425 268 420 232 L408 90" stroke="#3d8bff" stroke-width="9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+          <g class="car" transform="translate(160 400)"><circle r="22" fill="#3d8bff" fill-opacity=".2"/><circle r="13" fill="#3d8bff" stroke="#0b1420" stroke-width="5"/></g>
         </svg>
         <div class="float app" aria-hidden="true">
           <div class="float__spd"><strong>62</strong><span>km/h</span></div>
@@ -348,7 +353,7 @@
         <div><h3 data-en="Which cars can it read?">Xe nào đọc được?</h3><p data-en="Cars with an OBD-II port, which covers most petrol cars sold in Vietnam from about 2006. Some older cars use a maker’s own protocol and may not be read.">Xe có cổng OBD-II, gồm phần lớn xe xăng bán tại Việt Nam từ khoảng 2006. Một số xe đời cũ dùng giao thức riêng của hãng có thể không đọc được.</p></div>
         <div><h3 data-en="Which adapter do I need?">Cần bộ OBD loại nào?</h3><p data-en="An ELM327 adapter with classic Bluetooth, paired in Android settings. Wi-Fi adapters are not supported.">Bộ ELM327 Bluetooth loại thường, ghép đôi trong Cài đặt Android. Bộ dùng Wi-Fi chưa được hỗ trợ.</p></div>
         <div><h3 data-en="Can I try it without a car?">Thử khi chưa có xe được không?</h3><p data-en="Yes. DEMO mode runs a simulated petrol or electric car and opens every PRO feature, without touching your real data.">Được. Chế độ DEMO chạy xe xăng hoặc xe điện giả lập, mở mọi tính năng PRO và không ghi vào dữ liệu thật.</p></div>
-        <div><h3 data-en="Is there an iPhone version?">Có bản cho iPhone không?</h3><p data-en="Not yet. The app runs on Android 6.0 and later, on phones and Android head units.">Chưa có. App chạy trên Android 6.0 trở lên, cả điện thoại và màn Android ô tô.</p></div>
+        <div><h3 data-en="Is there an iPhone version?">Có bản cho iPhone không?</h3><p data-en="The iPhone version is in development and coming soon to the App Store. Today the app runs on Android 6.0 and later, on phones and Android head units.">Bản iPhone đang được phát triển và sắp có trên App Store. Hiện app chạy trên Android 6.0 trở lên, cả điện thoại và màn Android ô tô.</p></div>
         <div><h3 data-en="Where is my data kept?">Dữ liệu của tôi lưu ở đâu?</h3><p data-en="Only on your device. No account, no server, no ads. &lt;a class=&quot;link&quot; href=&quot;privacy.html&quot;&gt;Read the privacy policy&lt;/a&gt;">Chỉ trên máy của bạn. Không tài khoản, không máy chủ, không quảng cáo. <a class="link" href="privacy.html">Đọc chính sách quyền riêng tư</a></p></div>
       </div>
     </div>
@@ -357,12 +362,14 @@
 
 <footer class="footer" id="contact">
   <div class="wrap">
-    <div class="cta">
-      <div>
-        <h2 data-en="PG Auto Health for Android">PG Auto Health cho Android</h2>
-        <p class="sub" data-en="Free to install. PRO is a one-time purchase.">Cài miễn phí. PRO mua một lần.</p>
+    <div class="cta" id="tai-app">
+      <div class="cta__glow" aria-hidden="true"></div>
+      <img class="cta__icon" src="assets/img/logo_icon.png" alt="" width="88" height="88">
+      <div class="cta__copy">
+        <h2 data-en="Get PG Auto Health">Tải PG Auto Health</h2>
+        <p class="sub" data-en="Free on Google Play today. PRO is a one-time purchase. The iPhone version is coming soon to the App Store.">Miễn phí trên Google Play. PRO mua một lần. Bản iPhone sắp có trên App Store.</p>
       </div>
-      <a class="btn btn--accent" href="https://play.google.com/store/apps/details?id=vn.phamgia.autohealth"><svg class="gp" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2.8v18.4c0 .4.4.6.7.4L20.6 12.5a.6.6 0 0 0 0-1L4.7 2.4c-.3-.2-.7 0-.7.4z"/></svg><span data-en="Get it on Google Play">Tải trên Google Play</span></a>
+      <div class="stores stores--cta"><a class="store store--play" href="https://play.google.com/store/apps/details?id=vn.phamgia.autohealth" aria-label="Tải PG Auto Health trên Google Play" data-en-aria-label="Get PG Auto Health on Google Play"><svg class="store__ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M1.337.924a1.486 1.486 0 0 0-.112.568v21.017c0 .217.045.419.124.6l11.155-11.087L1.337.924z"/><path fill="#34A853" d="M13.544 10.989l3.258-3.238L3.45.195a1.466 1.466 0 0 0-.946-.179l11.04 10.973z"/><path fill="#FBBC04" d="M22.018 13.298l-3.919 2.218-3.515-3.493 3.543-3.521 3.891 2.202a1.49 1.49 0 0 1 0 2.594z"/><path fill="#EA4335" d="M13.544 13.056l-11 10.933c.298.036.612-.016.906-.183l13.324-7.54-3.23-3.21z"/></svg><span class="store__txt"><small data-en="GET IT ON">TẢI NỘI DUNG TRÊN</small><b>Google Play</b></span></a><div class="store store--apple" role="img" aria-label="Sắp có trên App Store" data-en-aria-label="Coming soon on the App Store"><svg class="store__ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg><span class="store__txt"><small data-en="Coming soon on the">Sắp có trên</small><b>App Store</b></span><em class="soon" data-en="Soon">Sắp ra mắt</em></div></div>
     </div>
     <p class="wordmark" aria-hidden="true">PG Auto Health</p>
     <div class="footer__cols">
@@ -373,12 +380,13 @@
     </div>
     <div class="legal">
       <span>&copy; 2026 Phạm Gia · <a href="privacy.html" data-en="Privacy policy">Chính sách quyền riêng tư</a></span>
-      <span data-en="Waze and Google Play are trademarks of their owners.">Waze và Google Play là nhãn hiệu của chủ sở hữu.</span>
+      <span data-en="Google Play and the Google Play logo are trademarks of Google LLC. Apple, the Apple logo and App Store are trademarks of Apple Inc. Waze is a trademark of its owner.">Google Play và logo Google Play là nhãn hiệu của Google LLC. Apple, logo Apple và App Store là nhãn hiệu của Apple Inc. Waze là nhãn hiệu của chủ sở hữu.</span>
     </div>
   </div>
 </footer>
 
 <script src="lang.js"></script>
+<script src="assets/fx.js" defer></script>
 <script>
 (function(){
   var b=document.querySelector('.menu'), s=document.getElementById('sheet');

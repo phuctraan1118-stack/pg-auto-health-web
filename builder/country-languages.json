@@ -1,0 +1,15 @@
+{
+  "vi": ["VN"],
+  "es": ["AR", "BO", "CL", "CO", "CR", "CU", "DO", "EC", "ES", "GQ", "GT", "HN", "MX", "NI", "PA", "PE", "PR", "PY", "SV", "UY", "VE"],
+  "pt": ["AO", "BR", "CV", "GW", "MZ", "PT", "ST", "TL"],
+  "hi": ["IN"],
+  "id": ["ID"],
+  "th": ["TH"],
+  "km": ["KH"],
+  "ar": ["AE", "BH", "DZ", "EG", "IQ", "JO", "KW", "LB", "LY", "MA", "MR", "OM", "PS", "QA", "SA", "SD", "SY", "TN", "YE"],
+  "fr": ["BE", "BF", "BJ", "CD", "CF", "CG", "CI", "FR", "GA", "GF", "GN", "GP", "MC", "MF", "MQ", "NC", "NE", "PF", "PM", "RE", "SN", "TG", "WF", "YT"],
+  "de": ["AT", "CH", "DE", "LI"],
+  "ja": ["JP"],
+  "ko": ["KR"],
+  "zh": ["HK", "MO", "TW"]
+}

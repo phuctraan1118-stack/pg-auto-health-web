@@ -1,0 +1,10 @@
+.sitemap-page{padding-block:clamp(110px,15vw,160px) 64px;max-width:1000px}
+.sitemap-page h1{font-size:clamp(36px,6vw,60px);letter-spacing:-.04em;margin:0 0 36px}
+.sitemap-page h2{font-size:24px;margin:48px 0 20px}
+.sitemap-links,.sitemap-languages{list-style:none;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.sitemap-links a,.sitemap-languages a{display:flex;align-items:center;gap:12px;min-height:60px;padding:16px 20px;border:1px solid var(--line-2);border-radius:14px;background:var(--panel);color:var(--ink);text-decoration:none}
+.sitemap-links a:hover,.sitemap-languages a:hover{border-color:var(--teal);color:var(--teal)}
+.sitemap-page a:focus-visible{outline:2px solid var(--teal);outline-offset:3px}
+.sitemap-languages img{width:24px;height:18px;object-fit:contain}
+.sitemap-footer{padding-block:24px;color:var(--mute);border-top:1px solid var(--line)}
+@media(max-width:600px){.sitemap-links,.sitemap-languages{grid-template-columns:1fr}.sitemap-page{padding-top:110px}}

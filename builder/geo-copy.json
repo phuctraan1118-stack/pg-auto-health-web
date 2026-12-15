@@ -1,0 +1,16 @@
+{
+  "vi": ["Ngôn ngữ website", "Máy chủ PG dùng địa chỉ IP để ước tính quốc gia và chọn ngôn ngữ khi bạn vào website. Bạn có thể đổi ngôn ngữ bất cứ lúc nào. Trình duyệt lưu lựa chọn này để dùng cho lần sau.", "Vị trí theo IP từ DB-IP"],
+  "en": ["Website language", "The PG server uses your IP address to estimate your country and choose a language when you visit. You can switch languages at any time. Your browser saves your choice for future visits.", "IP geolocation by DB-IP"],
+  "es": ["Idioma del sitio web", "El servidor de PG utiliza tu dirección IP para estimar tu país y elegir un idioma cuando visitas el sitio. Puedes cambiar de idioma en cualquier momento. Tu navegador guarda tu elección para visitas posteriores.", "Geolocalización por IP de DB-IP"],
+  "pt": ["Idioma do site", "O servidor da PG usa seu endereço IP para estimar seu país e escolher um idioma quando você visita o site. Você pode mudar de idioma a qualquer momento. O navegador salva sua escolha para as próximas visitas.", "Geolocalização por IP da DB-IP"],
+  "hi": ["वेबसाइट की भाषा", "वेबसाइट पर आने पर PG सर्वर आपके IP पते से देश का अनुमान लगाता है और भाषा चुनता है। आप कभी भी भाषा बदल सकते हैं। ब्राउज़र आपकी पसंद अगली बार के लिए सहेजता है।", "IP से स्थान निर्धारण: DB-IP"],
+  "id": ["Bahasa situs web", "Server PG menggunakan alamat IP untuk memperkirakan negara Anda dan memilih bahasa saat Anda berkunjung. Anda dapat mengubah bahasa kapan saja. Browser menyimpan pilihan Anda untuk kunjungan berikutnya.", "Geolokasi IP oleh DB-IP"],
+  "th": ["ภาษาของเว็บไซต์", "เซิร์ฟเวอร์ PG ใช้ที่อยู่ IP เพื่อประมาณประเทศของคุณและเลือกภาษาเมื่อเข้าเว็บไซต์ คุณเปลี่ยนภาษาได้ทุกเมื่อ เบราว์เซอร์จะบันทึกภาษาที่เลือกไว้สำหรับครั้งถัดไป", "ข้อมูลตำแหน่งจาก IP โดย DB-IP"],
+  "km": ["ភាសាគេហទំព័រ", "ម៉ាស៊ីនមេ PG ប្រើអាសយដ្ឋាន IP ដើម្បីប៉ាន់ស្មានប្រទេសរបស់អ្នក និងជ្រើសភាសាពេលអ្នកចូលគេហទំព័រ។ អ្នកអាចប្ដូរភាសាបានគ្រប់ពេល។ កម្មវិធីរុករករក្សាជម្រើសនេះសម្រាប់ការចូលលើកក្រោយ។", "ទីតាំងតាម IP ពី DB-IP"],
+  "ar": ["لغة الموقع الإلكتروني", "يستخدم خادم PG عنوان IP لتقدير بلدك واختيار اللغة عند زيارة الموقع. يمكنك تغيير اللغة في أي وقت. يحفظ متصفحك اختيارك للزيارات القادمة.", "تحديد الموقع حسب IP من DB-IP"],
+  "fr": ["Langue du site", "Le serveur de PG utilise votre adresse IP pour estimer votre pays et choisir une langue lors de votre visite. Vous pouvez changer de langue à tout moment. Votre navigateur garde ce choix pour les prochaines visites.", "Géolocalisation IP par DB-IP"],
+  "de": ["Website-Sprache", "Der PG-Server verwendet deine IP-Adresse, um dein Land einzuschätzen und beim Besuch der Website eine Sprache auszuwählen. Du kannst die Sprache jederzeit ändern. Dein Browser speichert deine Auswahl für spätere Besuche.", "IP-Geolokalisierung von DB-IP"],
+  "ja": ["ウェブサイトの言語", "PGサーバーはIPアドレスからアクセス元の国を推定し、ウェブサイトの表示言語を選択します。言語はいつでも変更できます。変更した言語は次回の訪問に備えてブラウザーに保存されます。", "IPによる位置情報提供：DB-IP"],
+  "ko": ["웹사이트 언어", "PG 서버는 IP 주소로 접속 국가를 추정해 사이트의 표시 언어를 선택합니다. 언어는 언제든지 바꿀 수 있습니다. 브라우저는 다음 방문에 사용할 선택 사항을 저장합니다.", "IP 위치 정보 제공: DB-IP"],
+  "zh": ["網站語言", "PG 伺服器會根據 IP 位址估計你的所在國家或地區，並選擇網站語言。你可以隨時切換語言，瀏覽器會保留你的選擇供下次造訪使用。", "IP 地理位置資料由 DB-IP 提供"]
+}

@@ -12,7 +12,7 @@ UPDATED = '15/12/2026'
 # Owner-confirmed facts and proposals. Set 'confirmed' True after the owner says yes.
 POLICY = {
     'vat_included': False,         # owner 15/12: giá chưa VAT
-    'vat_invoice_on_request': {'value': True, 'confirmed': False},  # VAT added only when the buyer asks for a VAT invoice
+    'vat_invoice_on_request': {'value': True, 'confirmed': True},  # VAT added only when the buyer asks for a VAT invoice
     'delivery_time': {'value': '2–5 ngày làm việc kể từ khi đơn được xác nhận; nội tỉnh thường 1–2 ngày', 'confirmed': True},
     'carrier': {'value': None, 'confirmed': True},   # not given: generic wording
     'hotline': {'value': '0845 646 648', 'confirmed': True},   # owner 15/12: hotline hỗ trợ, có Zalo

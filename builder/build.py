@@ -5,6 +5,7 @@ import shutil
 from urllib.parse import urlsplit
 
 from add_sitemap import add_sitemap
+from shop import add_shop, add_shop_index
 from product import show_product
 from website_copy import ROOT, SOURCE, LANGS, TAGS, attributes, english_home, fragment, page, phrases, privacy_nodes
 
@@ -193,5 +194,7 @@ if __name__=='__main__':
         folder.mkdir(exist_ok=True)
         (folder/'index.html').write_text(str(home(language)))
         (folder/'privacy.html').write_text(str(privacy(language)))
+    add_shop(SITE)
     add_sitemap(SITE)
+    add_shop_index(SITE)
     print(f'Built {3*len(LANGS)} static localized pages and sitemap.xml')

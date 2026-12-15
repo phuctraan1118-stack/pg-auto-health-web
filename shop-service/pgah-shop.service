@@ -1,0 +1,23 @@
+[Unit]
+Description=PG Auto Health shop (orders + MoMo) for pgautohealth.com
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pgah-shop
+Group=pgah-shop
+EnvironmentFile=/etc/pgah-shop.env
+ExecStart=/usr/bin/python3 /opt/pgah-shop/pgah_shop.py
+Restart=on-failure
+RestartSec=3
+StateDirectory=pgah-shop
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/pgah-shop
+
+[Install]
+WantedBy=multi-user.target

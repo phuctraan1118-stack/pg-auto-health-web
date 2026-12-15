@@ -756,4 +756,10 @@
     <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://pgautohealth.com/zh/sitemap.html" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://pgautohealth.com/en/sitemap.html" />
   </url>
+  <url>
+    <loc>https://pgautohealth.com/vi/mua/</loc>
+  </url>
+  <url>
+    <loc>https://pgautohealth.com/vi/chinh-sach-ban-hang.html</loc>
+  </url>
 </urlset>

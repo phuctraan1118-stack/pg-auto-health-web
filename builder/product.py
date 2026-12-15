@@ -79,7 +79,14 @@ def show_product(doc, locale):
     }
     for selector, key in changes.items():
         doc.select_one(selector).string = words[key]
+    price = doc.select_one('.plan--pro .plan__price')
+    if price.string.endswith('/tháng'):
+        amount = price.string[:-len('/tháng')]
+        price.string = amount
+        small = doc.new_tag('small')
+        small.string = '/tháng'
+        price.append(small)
     doc.select_one('#cua-so-noi .kicker').string = 'Android · PRO'
-    doc.select_one('.plan--pro li:nth-of-type(5)').append(' · Android')
+    doc.select_one('.plan--pro li:nth-of-type(8)').append(' · Android')
     doc.head.append(doc.new_tag('link', rel='stylesheet', href='/assets/product.css?v=1'))
 

@@ -20,6 +20,7 @@ UI=json.loads((ROOT/'locale-ui.json').read_text())
 HOME_COPY=json.loads((ROOT/'homepage-copy.json').read_text())
 POLISHED=json.loads((ROOT/'polished-copy.json').read_text())
 CRITICAL=json.loads((ROOT/'critical-copy.json').read_text())
+FEATURES_COPY=json.loads((ROOT/'features-copy.json').read_text())  # pricing card features + hero (15/12/2026)
 TERMS = (
     'Free for the first 30 days after you start using the app, then 49,000 VND a month. Cancel any time in Google Play.',
     'One-, three-, six- and twelve-month plans are charged in full each period by the App Store or Google Play. '
@@ -63,6 +64,7 @@ def translate(lang, doc):
     table.update(dict(zip(HOME_COPY['keys'],HOME_COPY[lang],strict=True)))
     table.update(dict(zip(POLISHED['keys'],POLISHED[lang],strict=True)))
     table.update(POLISHED['fixes'].get(lang,{}))
+    table.update(dict(zip(FEATURES_COPY['keys'],FEATURES_COPY[lang],strict=True)))
     for node,raw in list(phrases(doc)):
         value=table.get(raw)
         if value is None:

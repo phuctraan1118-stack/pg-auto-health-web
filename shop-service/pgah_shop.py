@@ -35,6 +35,8 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import pgah_email
+
 VN = timezone(timedelta(hours=7))
 PREFIX = '/api/shop'
 log = logging.getLogger('pgah-shop')
@@ -328,6 +330,17 @@ def money(n):
     return f'{n:,}'.replace(',', '.') + 'đ'
 
 
+def build_message(subject, text, html_body, to, reply_to=None):
+    msg = EmailMessage()
+    msg['Subject'] = subject
+    msg['To'] = to
+    if reply_to:
+        msg['Reply-To'] = reply_to
+    msg.set_content(text)
+    msg.add_alternative(html_body, subtype='html')
+    return msg
+
+
 # ---------------------------------------------------------------- app
 
 class App:
@@ -552,34 +565,13 @@ class App:
             if row is None or row['notified']:
                 return
             db.execute('UPDATE orders SET notified=1 WHERE code=?', (code,))
-        lines = [
-            f'Mã đơn: {row["code"]}',
-            f'Sản phẩm: {c.product_name} x{row["qty"]}',
-            f'Tổng thanh toán: {money(row["amount"])} (đã gồm phí vận chuyển {money(row["shipping_fee"])})',
-            f'Thanh toán: {"chuyển khoản (SePay)" if row["method"] == "bank" else "MoMo"}, mã giao dịch {row["momo_trans_id"]}',
-            '',
-            f'Người nhận: {row["name"]}',
-            f'Điện thoại: {row["phone"]}',
-            f'Địa chỉ: {", ".join(x for x in (row["address"], row["ward"], row["district"], row["province"]) if x)}',
-            f'Ghi chú: {row["note"] or "-"}',
-        ]
         messages = []
         if c.notify_email:
-            shop = EmailMessage()
-            shop['Subject'] = f'[PG Auto Health] Đơn mới đã thanh toán {row["code"]}'
-            shop['To'] = c.notify_email
-            shop.set_content('\n'.join(lines))
-            messages.append(shop)
+            messages.append(build_message(*pgah_email.shop_email(row, c), to=c.notify_email,
+                                          reply_to=row['email'] or None))
         if row['email']:
-            buyer = EmailMessage()
-            buyer['Subject'] = f'PG Auto Health: đã nhận thanh toán đơn {row["code"]}'
-            buyer['To'] = row['email']
-            if c.notify_email:
-                buyer['Reply-To'] = c.notify_email
-            buyer.set_content('Cảm ơn bạn đã mua hàng tại pgautohealth.com.\n\n' + '\n'.join(lines)
-                              + '\n\nShop sẽ liên hệ khi giao hàng. Chính sách bán hàng: '
-                              + f'{c.public_base}/vi/chinh-sach-ban-hang.html\n')
-            messages.append(buyer)
+            messages.append(build_message(*pgah_email.buyer_email(row, c), to=row['email'],
+                                          reply_to=c.notify_email or None))
         try:
             smtp_cls = smtplib.SMTP_SSL if c.smtp_port == 465 else smtplib.SMTP
             with smtp_cls(c.smtp_host, c.smtp_port, timeout=20) as smtp:

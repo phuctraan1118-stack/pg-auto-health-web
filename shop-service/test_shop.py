@@ -233,6 +233,42 @@ class ShopTest(unittest.TestCase):
         self.assertIsNone(shop.code_from_text('PG123456789'))
         self.assertEqual(shop.code_from_text('PG261215 ahqlsf'), 'PG261215AHQLSF')
 
+    def test_paid_order_sends_html_emails(self):
+        sent = []
+
+        class FakeSMTP:
+            def __init__(self, *a, **k): pass
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def login(self, *a): pass
+            def send_message(self, msg): sent.append(msg)
+
+        cfg = self.app.cfg
+        saved = (shop.smtplib.SMTP_SSL, cfg.smtp_host, cfg.smtp_from, cfg.notify_email)
+        shop.smtplib.SMTP_SSL = FakeSMTP
+        cfg.smtp_host, cfg.smtp_from, cfg.notify_email = 'smtp.test', 'PG <don-hang@x.test>', 'shop@x.test'
+        try:
+            status, data = self.call('POST', '/orders', dict(ORDER, name='Trần <b>Phúc</b>', note='Giao giờ hành chính'))
+            code = data['code']
+            self.call('POST', '/momo/ipn', ipn_payload(code, data['amount']))
+            for _ in range(50):
+                if len(sent) == 2:
+                    break
+                import time; time.sleep(0.05)
+        finally:
+            shop.smtplib.SMTP_SSL, cfg.smtp_host, cfg.smtp_from, cfg.notify_email = saved
+        self.assertEqual(len(sent), 2)
+        shop_msg, buyer = sent
+        self.assertEqual(buyer['To'], 'a@example.com')
+        self.assertIn(code, buyer['Subject'])
+        html = buyer.get_body(('html',)).get_content()
+        text = buyer.get_body(('plain',)).get_content()
+        self.assertIn('Trần &lt;b&gt;Phúc&lt;/b&gt;', html)
+        self.assertNotIn('<b>Phúc</b>', html)
+        self.assertIn('728.000đ', html)
+        self.assertIn('Giao giờ hành chính', text)
+        self.assertEqual(shop_msg['Reply-To'], 'a@example.com')
+
     def test_closed_without_shipping_fee(self):
         saved = self.app.cfg.shipping_fee
         self.app.cfg.shipping_fee = None

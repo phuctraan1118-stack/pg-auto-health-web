@@ -9,7 +9,7 @@ from html import escape
 SELLER = {
     'company': 'Công ty Cổ phần Truyền thông Phạm Gia Media',
     'tax_id': '1102098797',
-    'address': '14 Đường số 07, KDC, Bến Lức, Tây Ninh 82606, Việt Nam',
+    'address': 'Số 14 đường số 7, KDC đường 10, xã Bến Lức, tỉnh Tây Ninh, Việt Nam',
     'phone': '0853 202 202',
     'phone_href': '+84853202202',
 }

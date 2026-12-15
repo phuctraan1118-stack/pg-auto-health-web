@@ -12,11 +12,14 @@ from pathlib import Path
 import json
 import xml.etree.ElementTree as ET
 
+import policies
+
 from bs4 import BeautifulSoup
 
 BASE = 'https://pgautohealth.com'
 PRICE = 349000
 WARRANTY_DAYS = 30
+MAX_QTY = 5  # same as MAX_QTY in shop-service
 TODO = None  # a value the shop owner still has to provide
 
 # Seller and policy facts. Never guess these: leave TODO until the owner confirms.
@@ -24,7 +27,7 @@ SELLER = {
     'brand': 'Phạm Gia',
     'company': 'Công ty Cổ phần Truyền thông Phạm Gia Media',
     'tax_id': '1102098797',
-    'address': '14 Đường số 07, KDC, Bến Lức, Tây Ninh 82606, Việt Nam',
+    'address': 'Số 14 đường số 7, KDC đường 10, xã Bến Lức, tỉnh Tây Ninh, Việt Nam',  # như ĐKKD / online.gov.vn
     'phone': '0853 202 202',
     'email': 'phamgiamediajsc@gmail.com',
     'delivery_time': TODO,    # ví dụ: nội thành 1–2 ngày, tỉnh 2–5 ngày
@@ -147,11 +150,14 @@ def footer_html():
     if SELLER['moit_url']:
         moit = (f'<a class="moit" href="{escape(SELLER["moit_url"])}" rel="noopener">'
                 'Đã thông báo Bộ Công Thương</a>')
+    policy_links = ('<p class="shop-footer__policies">'
+                    + ''.join(f'<a href="/vi/chinh-sach/{slug}.html">{escape(t)}</a>' for slug, t, _ in policy_sections())
+                    + '</p>')
     return f"""<footer class="shop-footer">
 <div class="wrap shop-footer__grid">
 <div><b>{escape(company)}</b>
 <p>MST: {fact('tax_id', 'mã số thuế')}<br>Địa chỉ: {fact('address', 'địa chỉ')}<br>
-Điện thoại: {fact('phone', 'số điện thoại')} · Email: <a href="mailto:{SELLER['email']}">{SELLER['email']}</a></p>{moit}</div>
+Điện thoại: {fact('phone', 'số điện thoại')} · Email: <a href="mailto:{SELLER['email']}">{SELLER['email']}</a></p>{moit}{policy_links}</div>
 <nav aria-label="Liên kết"><a href="/vi/">Trang chủ</a><a href="/vi/mua/">Mua bộ OBD</a><a href="/vi/chinh-sach-ban-hang.html">Chính sách bán hàng</a><a href="/vi/privacy.html">Quyền riêng tư</a><a href="/vi/sitemap.html">Sơ đồ trang web</a></nav>
 </div>
 <p class="wrap shop-footer__legal">© 2026 Phạm Gia · PG Auto Health. MoMo là nhãn hiệu của chủ sở hữu.</p>
@@ -445,50 +451,64 @@ RESULT_JS = """<script>
 
 # ---------------------------------------------------------------- policy page
 
-def policy_body():
-    rd = SELLER['return_days']
-    returns = (f'trong {escape(str(rd))} ngày kể từ khi nhận hàng' if rd else missing('số ngày đổi trả'))
-    parts = []
-    if SELLER['carrier']:
-        parts.append(f'Đơn vị vận chuyển: {escape(SELLER["carrier"])}.')
-    parts.append(f'Thời gian giao dự kiến: {escape(SELLER["delivery_time"])}.' if SELLER['delivery_time']
-                 else 'Shop báo thời gian giao dự kiến qua điện thoại khi xác nhận đơn.')
-    delivery = ' '.join(parts) + ' '
-    return f"""<main id="top" class="shop">
-<article class="wrap policy">
-<nav class="crumbs" aria-label="Đường dẫn"><a href="/vi/">Trang chủ</a><span aria-hidden="true">/</span><span>Chính sách bán hàng</span></nav>
-<h1>Chính sách bán hàng</h1>
-<p class="lead">Áp dụng cho đơn đặt bộ OBD-II ELM327 PG Auto Health trên pgautohealth.com.</p>
+def policy_sections():
+    return policies.sections(SELLER, vnd(PRICE), WARRANTY_DAYS, MAX_QTY)
 
-<h2 id="dat-hang">1. Đặt hàng và giá</h2>
-<p>Giá niêm yết bằng đồng Việt Nam. Tổng thanh toán gồm giá sản phẩm và phí vận chuyển, hiển thị đầy đủ trước khi bạn thanh toán. Đơn được xác nhận khi thanh toán thành công.</p>
 
-<h2 id="thanh-toan">2. Thanh toán</h2>
-<p>Bạn chọn một trong hai cách: thanh toán qua cổng MoMo, hoặc chuyển khoản ngân hàng bằng mã VietQR hiển thị sau khi đặt hàng (xác nhận tự động qua SePay). Shop không thu và không lưu thông tin thẻ, ví hay tài khoản ngân hàng của bạn. Với chuyển khoản, hãy giữ đúng số tiền và nội dung là mã đơn. Nếu thanh toán không thành công, đơn không được giao và bạn không bị trừ tiền cho đơn đó. Nếu tiền đã bị trừ nhưng trang báo lỗi, đừng thanh toán lại; hãy liên hệ shop kèm mã đơn để được kiểm tra.</p>
-
-<h2 id="van-chuyen">3. Vận chuyển</h2>
-<p>Giao hàng toàn quốc. Phí vận chuyển hiển thị ở bước đặt hàng, trước khi thanh toán. {delivery}Bạn nên kiểm tra tình trạng gói hàng khi nhận.</p>
-
-<h2 id="bao-hanh">4. Bảo hành</h2>
-<p>Bộ ELM327 được bảo hành {WARRANTY_DAYS} ngày tại shop kể từ ngày nhận hàng, cho lỗi phần cứng phát sinh khi sử dụng đúng hướng dẫn. Không bảo hành khi thiết bị bị rơi vỡ, vào nước, cháy nổ do điện áp ngoài 6–30 V, hoặc tự ý tháo, sửa.</p>
-
-<h2 id="doi-tra">5. Đổi trả và hoàn tiền</h2>
-<p>Shop đổi sản phẩm mới hoặc hoàn tiền {returns} khi hàng giao sai, thiếu, hoặc lỗi do nhà sản xuất. Vui lòng giữ nguyên hộp và phụ kiện, liên hệ shop kèm mã đơn và ảnh hoặc video tình trạng sản phẩm. Tiền hoàn được trả về phương thức thanh toán ban đầu hoặc tài khoản bạn cung cấp.</p>
-<p>Bộ OBD đọc dữ liệu mà ECU của xe cung cấp. Việc một dòng xe không hiển thị đủ thông số không được xem là lỗi thiết bị; hãy kiểm tra xe có cổng OBD II 16 chân và tuân thủ OBD II/EOBD trước khi mua.</p>
-
-<h2 id="ung-dung">6. Ứng dụng và gói PRO</h2>
-<p>Ứng dụng PG Auto Health tải miễn phí trên App Store và Google Play. Gói PRO, nếu có, được bán trong ứng dụng theo giá hiển thị ở đó và không kèm trong giá thiết bị.</p>
-
-<h2 id="thong-tin">7. Thông tin người bán</h2>
-<ul class="seller">
+def seller_block():
+    return f"""<ul class="seller">
 <li>Doanh nghiệp: {fact('company', 'tên doanh nghiệp')}</li>
 <li>Mã số doanh nghiệp: {fact('tax_id', 'mã số thuế')}</li>
 <li>Địa chỉ: {fact('address', 'địa chỉ')}</li>
 <li>Điện thoại: {fact('phone', 'số điện thoại')}</li>
 <li>Email: <a href="mailto:{SELLER['email']}">{SELLER['email']}</a></li>
-</ul>
-<p>Thông tin cá nhân trong đơn hàng chỉ dùng để giao hàng và chăm sóc khách hàng. Xem thêm <a href="/vi/privacy.html">chính sách quyền riêng tư</a>.</p>
+<li>Website: <a href="/vi/">pgautohealth.com</a></li>
+</ul>"""
+
+
+def policy_nav(current=None):
+    items = []
+    for slug, title, _ in policy_sections():
+        attr = CURRENT if slug == current else ''
+        items.append(f'<li><a href="/vi/chinh-sach/{slug}.html"{attr}>{escape(title)}</a></li>')
+    return '<nav class="policy-nav" aria-label="Các chính sách"><ul>' + ''.join(items) + '</ul></nav>'
+
+
+def policy_body():
+    """All policies on one page, one numbered section each."""
+    toc, parts = [], []
+    for i, (slug, title, html) in enumerate(policy_sections(), 1):
+        toc.append(f'<li><a href="#{slug}">{escape(title)}</a></li>')
+        parts.append(f'<section id="{slug}"><h2>{i}. {escape(title)}</h2>{html}\n'
+                     f'<p class="policy-link"><a href="/vi/chinh-sach/{slug}.html">Xem riêng trang {escape(title.lower())}</a></p></section>')
+    n = len(parts) + 1
+    return f"""<main id="top" class="shop">
+<article class="wrap policy">
+<nav class="crumbs" aria-label="Đường dẫn"><a href="/vi/">Trang chủ</a><span aria-hidden="true">/</span><span>Chính sách bán hàng</span></nav>
+<h1>Chính sách bán hàng</h1>
+<p class="lead">Áp dụng cho đơn đặt bộ OBD-II ELM327 PG Auto Health trên pgautohealth.com. Cập nhật ngày {policies.UPDATED}.</p>
+<ol class="toc">{''.join(toc)}<li><a href="#thong-tin">Thông tin người bán</a></li></ol>
+{''.join(parts)}
+<section id="thong-tin"><h2>{n}. Thông tin người bán</h2>
+{seller_block()}</section>
 </article>
+</main>"""
+
+
+def single_policy_body(slug):
+    title, html = next((t, h) for s_, t, h in policy_sections() if s_ == slug)
+    return f"""<main id="top" class="shop">
+<div class="wrap policy-page">
+<article class="policy">
+<nav class="crumbs" aria-label="Đường dẫn"><a href="/vi/">Trang chủ</a><span aria-hidden="true">/</span><a href="/vi/chinh-sach-ban-hang.html">Chính sách bán hàng</a><span aria-hidden="true">/</span><span>{escape(title)}</span></nav>
+<h1>{escape(title)}</h1>
+<p class="lead">Áp dụng cho đơn đặt bộ OBD-II ELM327 PG Auto Health trên pgautohealth.com. Cập nhật ngày {policies.UPDATED}.</p>
+{html}
+<h2>Thông tin người bán</h2>
+{seller_block()}
+</article>
+{policy_nav(slug)}
+</div>
 </main>"""
 
 
@@ -584,8 +604,18 @@ CSS = """
 .result__actions{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
 .policy{max-width:820px}.policy h1{font:600 clamp(32px,5vw,52px)/1.05 var(--display);letter-spacing:-.035em;margin:0 0 12px}
 .policy h2{font-size:22px!important;margin-top:36px!important;margin-bottom:10px!important}
-.policy p,.policy li{line-height:1.7;color:var(--ink)}.policy .lead{color:var(--mute)}
+.policy p,.policy li{line-height:1.7;color:var(--ink)}.policy p{margin:0 0 12px}.policy .lead{color:var(--mute);font-size:17px;line-height:1.6;margin:0 0 28px}
 .policy a{color:var(--teal)}.seller{padding-left:20px}
+.policy h3{font-size:17px;margin:22px 0 6px}
+.toc{margin:20px 0 8px;padding:18px 18px 18px 40px;border:1px solid var(--line);border-radius:16px;background:var(--panel);display:grid;gap:6px}
+.toc a{text-decoration:none}.policy section{scroll-margin-top:96px}
+.policy-link{font-size:14px}.policy-link a{color:var(--mute)!important}
+.policy-page{display:grid;grid-template-columns:minmax(0,820px) minmax(200px,260px);gap:clamp(28px,5vw,64px);align-items:start}
+.policy-nav{position:sticky;top:96px;margin-top:72px}.policy-nav ul{list-style:none;padding:0;margin:0;display:grid;gap:4px;border-left:1px solid var(--line)}
+.policy-nav a{display:block;padding:8px 14px;color:var(--mute);text-decoration:none;font-size:14px;line-height:1.4;margin-left:-1px;border-left:2px solid transparent}
+.policy-nav a:hover{color:var(--ink)}.policy-nav a[aria-current]{color:var(--teal);border-left-color:var(--teal)}
+@media (max-width:860px){.policy-page{grid-template-columns:1fr}.policy-nav{position:static;margin-top:0}}
+.shop-footer__policies{display:flex;flex-wrap:wrap;gap:6px 18px;max-width:600px;font-size:13px;margin-top:18px;margin-bottom:0}.shop-footer__policies a{color:var(--mute);text-decoration:none}
 mark.todo{background:rgb(245 178 92 / .18);color:var(--amber);border-radius:6px;padding:1px 6px}
 .shop-footer{border-top:1px solid var(--line);padding:36px 0 28px;color:var(--mute);font-size:14px}
 .shop-footer__grid{display:flex;flex-wrap:wrap;justify-content:space-between;gap:24px}
@@ -641,17 +671,26 @@ def add_shop(site):
                    'Thanh toán, vận chuyển, bảo hành và đổi trả khi mua bộ OBD-II ELM327 PG Auto Health.',
                    policy_body())
     (site / 'vi' / 'chinh-sach-ban-hang.html').write_text(str(policy))
+    (site / 'vi' / 'chinh-sach').mkdir(exist_ok=True)
+    for slug, title, _ in policy_sections():
+        page = shell(home, 'vi', f'/vi/chinh-sach/{slug}.html', f'{title} – PG Auto Health',
+                     f'{title} khi mua bộ OBD-II ELM327 PG Auto Health trên pgautohealth.com.',
+                     single_policy_body(slug))
+        (site / 'vi' / 'chinh-sach' / f'{slug}.html').write_text(str(page))
 
 
 def add_shop_index(site):
     """After add_sitemap(): list the shop pages in the vi HTML sitemap and sitemap.xml."""
     site = Path(site)
     links = [('/vi/mua/', 'Mua bộ OBD'), ('/vi/chinh-sach-ban-hang.html', 'Chính sách bán hàng')]
+    links += [(f'/vi/chinh-sach/{slug}.html', title) for slug, title, _ in policy_sections()]
     for path in (site / 'vi' / 'sitemap.html', site / 'sitemap.html'):
         doc = BeautifulSoup(path.read_text(), 'html.parser')
         listing = doc.select_one('.sitemap-links')
-        if listing and not listing.select_one('a[href="/vi/mua/"]'):
+        if listing:
             for href, label in links:
+                if listing.select_one(f'a[href="{href}"]'):
+                    continue
                 li = doc.new_tag('li')
                 a = doc.new_tag('a', href=href)
                 a.string = label
@@ -671,4 +710,4 @@ def add_shop_index(site):
 
 
 if __name__ == '__main__':
-    print(json.dumps({'missing_seller_facts': check_ready()}, ensure_ascii=False))
+    print(json.dumps({'missing_seller_facts': check_ready(), 'unconfirmed_policy': policies.check_policy()}, ensure_ascii=False))

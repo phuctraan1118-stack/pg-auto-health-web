@@ -263,14 +263,23 @@ class MoMo:
 
 PHONE_RE = re.compile(r'^(?:\+?84|0)(?:3|5|7|8|9)\d{8}$')
 EMAIL_RE = re.compile(r'^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,}$')
-CODE_RE = re.compile(r'^PG\d{6}[A-Z2-9]{6}$')
-CODE_IN_TEXT = re.compile(r'PG\s?(\d{6})\s?([A-Z2-9]{6})(?![A-Z0-9])', re.I)
-ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+# Order code: PG + 8 digits, matching SePay's payment-code rule (prefix PG, 6-8 digits).
+# The older PG + yymmdd + 6 letters/digits form is still accepted for existing orders.
+CODE_RE = re.compile(r'^PG(?:[1-9]\d{7}|\d{6}[A-Z2-9]{6})$')
+CODE_IN_TEXT = re.compile(r'PG\s?([1-9]\d{7})(?!\d)|PG\s?(\d{6})\s?([A-Z2-9]{6})(?![A-Z0-9])', re.I)
 
 
 def new_code():
-    return 'PG' + datetime.now(VN).strftime('%y%m%d') + ''.join(
-        secrets.choice(ALPHABET) for _ in range(6))
+    return 'PG' + str(secrets.randbelow(90000000) + 10000000)
+
+
+def code_from_text(text):
+    match = CODE_IN_TEXT.search(text or '')
+    if not match:
+        return None
+    if match.group(1):
+        return 'PG' + match.group(1)
+    return 'PG' + match.group(2) + match.group(3).upper()
 
 
 def clean(value, limit):
@@ -362,10 +371,12 @@ class App:
             return 422, {'error': 'validation', 'fields': errors}
         if not self.allow(ip):
             return 429, {'error': 'rate_limited', 'message': 'Bạn đặt quá nhiều đơn. Vui lòng thử lại sau.'}
-        code = new_code()
         amount = order['qty'] * c.price + c.shipping_fee
         stamp = now_iso()
         with self.store.connect() as db:
+            code = new_code()
+            while db.execute('SELECT 1 FROM orders WHERE code=?', (code,)).fetchone():
+                code = new_code()
             db.execute(
                 'INSERT INTO orders(code,created_at,updated_at,status,sku,qty,unit_price,'
                 'shipping_fee,amount,name,phone,email,address,ward,district,province,note,ip,'
@@ -417,8 +428,7 @@ class App:
         except (TypeError, ValueError):
             amount = 0
         text = ' '.join(clean(payload.get(k), 300) for k in ('code', 'content', 'description'))
-        match = CODE_IN_TEXT.search(text)
-        code = ('PG' + match.group(1) + match.group(2).upper()) if match else None
+        code = code_from_text(text)
         if not tx_id:
             return 400, {'success': False}
         with self.store.connect() as db:

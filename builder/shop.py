@@ -392,7 +392,7 @@ RESULT_JS = """<script>
   var fmt=function(n){return n.toLocaleString('vi-VN').replace(/,/g,'.')+'đ'};
   var tries=0;
   function show(state,t,x){ box.dataset.state=state; title.textContent=t; text.textContent=x; }
-  if(!code || !/^PG\\d{6}[A-Z2-9]{6}$/.test(code)){
+  if(!code || !/^PG([1-9]\\d{7}|\\d{6}[A-Z2-9]{6})$/.test(code)){
     show('failed','Không tìm thấy đơn hàng','Liên kết thiếu mã đơn. Nếu bạn đã thanh toán, hãy liên hệ shop kèm số điện thoại đặt hàng.');
     return;
   }

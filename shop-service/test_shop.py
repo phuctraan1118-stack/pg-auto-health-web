@@ -164,6 +164,7 @@ class ShopTest(unittest.TestCase):
 
     def test_unknown_order(self):
         self.assertEqual(self.call('GET', '/orders/PG261215ZZZZZZ')[0], 404)
+        self.assertEqual(self.call('GET', '/orders/PG12345678')[0], 404)
         self.assertEqual(self.call('GET', '/orders/..%2Fetc')[0], 404)
 
     def test_admin_requires_password(self):
@@ -192,7 +193,7 @@ class ShopTest(unittest.TestCase):
         self.assertIn('bank', info)
         tx = {'id': 9001, 'gateway': 'MBBank', 'transactionDate': '2026-12-15 14:00:00',
               'accountNumber': '0123456789', 'code': None, 'transferType': 'in',
-              'content': f'{code[:8]} {code[8:].lower()} chuyen tien', 'transferAmount': 200000,
+              'content': f'MBVCB.123.{code} chuyen tien', 'transferAmount': 200000,
               'referenceCode': 'FT1', 'description': ''}
         # wrong key is refused
         self.assertEqual(self.sepay(tx, key='nope')[0], 401)
@@ -221,6 +222,16 @@ class ShopTest(unittest.TestCase):
         status, data = self.call('POST', '/orders', dict(ORDER, method='cash'))
         self.assertEqual(status, 422)
         self.assertIn('method', data['fields'])
+
+    def test_code_format(self):
+        for _ in range(200):
+            code = shop.new_code()
+            self.assertRegex(code, r'^PG[1-9]\d{7}$')
+            self.assertTrue(shop.CODE_RE.match(code))
+        self.assertEqual(shop.code_from_text('PG12345678 chuyen tien'), 'PG12345678')
+        self.assertEqual(shop.code_from_text('ck pg 12345678'), 'PG12345678')
+        self.assertIsNone(shop.code_from_text('PG123456789'))
+        self.assertEqual(shop.code_from_text('PG261215 ahqlsf'), 'PG261215AHQLSF')
 
     def test_closed_without_shipping_fee(self):
         saved = self.app.cfg.shipping_fee

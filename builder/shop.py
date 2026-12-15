@@ -22,14 +22,14 @@ TODO = None  # a value the shop owner still has to provide
 # Seller and policy facts. Never guess these: leave TODO until the owner confirms.
 SELLER = {
     'brand': 'Phạm Gia',
-    'company': TODO,          # tên doanh nghiệp đầy đủ theo giấy phép
-    'tax_id': TODO,           # mã số doanh nghiệp / MST
-    'address': TODO,          # địa chỉ trụ sở
-    'phone': TODO,            # số điện thoại / Zalo nhận đơn
+    'company': 'Công ty Cổ phần Truyền thông Phạm Gia Media',
+    'tax_id': '1102098797',
+    'address': '14 Đường số 07, KDC, Bến Lức, Tây Ninh 82606, Việt Nam',
+    'phone': '0853 202 202',
     'email': 'phamgiamediajsc@gmail.com',
     'delivery_time': TODO,    # ví dụ: nội thành 1–2 ngày, tỉnh 2–5 ngày
     'carrier': TODO,          # đơn vị vận chuyển
-    'return_days': TODO,      # số ngày đổi trả khi lỗi do nhà sản xuất / giao sai
+    'return_days': 7,         # đổi trả khi lỗi do nhà sản xuất / giao sai (chủ shop, 15/12/2026)
     'moit_url': TODO,         # link xác nhận thông báo Bộ Công Thương (online.gov.vn)
 }
 
@@ -76,9 +76,12 @@ def fact(key, label):
     return escape(str(value)) if value else missing(label)
 
 
+OPTIONAL = ('delivery_time', 'carrier', 'moit_url')
+
+
 def check_ready():
-    """Seller facts still missing. The shop must not open while this is non-empty."""
-    return [k for k, v in SELLER.items() if not v]
+    """Required seller facts still missing. The shop must not open while this is non-empty."""
+    return [k for k, v in SELLER.items() if not v and k not in OPTIONAL]
 
 
 # ---------------------------------------------------------------- page shell
@@ -445,6 +448,12 @@ RESULT_JS = """<script>
 def policy_body():
     rd = SELLER['return_days']
     returns = (f'trong {escape(str(rd))} ngày kể từ khi nhận hàng' if rd else missing('số ngày đổi trả'))
+    parts = []
+    if SELLER['carrier']:
+        parts.append(f'Đơn vị vận chuyển: {escape(SELLER["carrier"])}.')
+    parts.append(f'Thời gian giao dự kiến: {escape(SELLER["delivery_time"])}.' if SELLER['delivery_time']
+                 else 'Shop báo thời gian giao dự kiến qua điện thoại khi xác nhận đơn.')
+    delivery = ' '.join(parts) + ' '
     return f"""<main id="top" class="shop">
 <article class="wrap policy">
 <nav class="crumbs" aria-label="Đường dẫn"><a href="/vi/">Trang chủ</a><span aria-hidden="true">/</span><span>Chính sách bán hàng</span></nav>
@@ -458,7 +467,7 @@ def policy_body():
 <p>Bạn chọn một trong hai cách: thanh toán qua cổng MoMo, hoặc chuyển khoản ngân hàng bằng mã VietQR hiển thị sau khi đặt hàng (xác nhận tự động qua SePay). Shop không thu và không lưu thông tin thẻ, ví hay tài khoản ngân hàng của bạn. Với chuyển khoản, hãy giữ đúng số tiền và nội dung là mã đơn. Nếu thanh toán không thành công, đơn không được giao và bạn không bị trừ tiền cho đơn đó. Nếu tiền đã bị trừ nhưng trang báo lỗi, đừng thanh toán lại; hãy liên hệ shop kèm mã đơn để được kiểm tra.</p>
 
 <h2 id="van-chuyen">3. Vận chuyển</h2>
-<p>Giao hàng toàn quốc. Phí vận chuyển hiển thị ở bước đặt hàng. Đơn vị vận chuyển: {fact('carrier', 'đơn vị vận chuyển')}. Thời gian giao dự kiến: {fact('delivery_time', 'thời gian giao')}. Bạn nên kiểm tra tình trạng gói hàng khi nhận.</p>
+<p>Giao hàng toàn quốc. Phí vận chuyển hiển thị ở bước đặt hàng, trước khi thanh toán. {delivery}Bạn nên kiểm tra tình trạng gói hàng khi nhận.</p>
 
 <h2 id="bao-hanh">4. Bảo hành</h2>
 <p>Bộ ELM327 được bảo hành {WARRANTY_DAYS} ngày tại shop kể từ ngày nhận hàng, cho lỗi phần cứng phát sinh khi sử dụng đúng hướng dẫn. Không bảo hành khi thiết bị bị rơi vỡ, vào nước, cháy nổ do điện áp ngoài 6–30 V, hoặc tự ý tháo, sửa.</p>

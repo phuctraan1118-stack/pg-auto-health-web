@@ -1,9 +1,2 @@
-# PG Auto Health – website
-
-Trang giới thiệu và chính sách quyền riêng tư cho ứng dụng Android PG Auto Health.
-
-- `index.html` – trang chính (tiếng Việt mặc định, nút chuyển tiếng Anh qua `lang.js`)
-- `privacy.html` – chính sách quyền riêng tư (dùng cho Google Play)
-- `assets/site.css` – toàn bộ giao diện
-
-Trang tĩnh, không cần build. Đăng bằng GitHub Pages từ nhánh `main`, thư mục gốc.
+pgautohealth.com — bản đang chạy (13 ngôn ngữ + vi), lấy từ máy Mac: /Volumes/DiskD/PG Health/_work/pg-web-i18n-20261214/site, 2026-12-15.
+Triển khai: máy chủ nginx riêng (/var/www/pgautohealth/releases/* + symlink current), không phải GitHub Pages.

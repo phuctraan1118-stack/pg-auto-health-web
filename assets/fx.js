@@ -5,7 +5,7 @@
   var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   var fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
   var hasIO = 'IntersectionObserver' in window;
-  function fmt(n) { return Math.round(n).toLocaleString(root.lang === 'en' ? 'en-US' : 'vi-VN'); }
+  function fmt(n) { return Math.round(n).toLocaleString(root.lang || 'vi'); }
 
   /* progress bar, nav state, head unit lying back at the top of the page */
   var nav = d.querySelector('.nav'), bar = d.querySelector('.progress'), stage = d.querySelector('.unit-stage'), unit = d.querySelector('.unit');

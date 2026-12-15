@@ -1,64 +1,74 @@
-/* Vietnamese is written in the page; English sits in data-en (text or HTML) and data-en-<attr> (attributes).
-   The choice is kept in the URL (?lang=en) and, when the browser allows it, in localStorage. */
-(function () {
-  var META = {
-    vi: { title: document.title, desc: (document.querySelector('meta[name="description"]') || {}).content },
-    en: {
-      title: document.documentElement.getAttribute('data-title-en') || document.title,
-      desc: document.documentElement.getAttribute('data-desc-en') || ''
-    }
+(() => {
+  const picker = document.querySelector('[data-language-picker]');
+  if (!picker) return;
+  const links = new Map([...picker.querySelectorAll('[data-select-lang]')].map(link => [link.dataset.selectLang, link]));
+  const here = new URL(location.href);
+  const selected = document.documentElement.dataset.locale;
+  const stored = () => {
+    try { return localStorage.getItem('pgah-lang'); } catch { return null; }
   };
-  var current = 'vi';
-
-  function attrsOf(el) {
-    var out = [];
-    for (var i = 0; i < el.attributes.length; i++) {
-      var n = el.attributes[i].name;
-      if (n.indexOf('data-en-') === 0) out.push(n.slice(8));
+  const cookie = name => document.cookie.split('; ').find(value => value.startsWith(name + '='))?.split('=')[1];
+  const remember = language => {
+    document.cookie = 'pgah_lang=' + language + '; Path=/; Max-Age=31536000; SameSite=Lax; Secure';
+    try { localStorage.setItem('pgah-lang', language); } catch { /* Navigation works without storage. */ }
+  };
+  const destination = (link, current = here) => {
+    const target = new URL(link.href, location.origin);
+    for (const [key, value] of current.searchParams) {
+      if (key !== 'lang') target.searchParams.append(key, value);
     }
-    return out;
+    if (current.hash && current.hash !== '#english') target.hash = current.hash;
+    return target;
+  };
+  const legacy = here.searchParams.get('lang');
+  const isPrivacy = document.documentElement.dataset.page === 'privacy';
+  const isEnglishAnchor = here.hash === '#english' && isPrivacy;
+  const automatic = cookie('pgah_auto') === '1';
+  if (automatic) document.cookie = 'pgah_auto=; Path=/' + selected + '/; Max-Age=0; SameSite=Lax; Secure';
+  const requested = isEnglishAnchor ? 'en' : legacy;
+  if (links.has(requested)) {
+    remember(requested);
+    location.replace(destination(links.get(requested)));
+    return;
   }
-
-  function apply(lang) {
-    if (lang !== 'en') lang = 'vi';
-    if (lang === current) return;
-    document.querySelectorAll('[data-en]').forEach(function (el) {
-      if (!el.hasAttribute('data-vi')) el.setAttribute('data-vi', el.innerHTML);
-      el.innerHTML = lang === 'en' ? el.getAttribute('data-en') : el.getAttribute('data-vi');
-    });
-    document.querySelectorAll('*').forEach(function (el) {
-      attrsOf(el).forEach(function (a) {
-        var keep = 'data-vi-' + a;
-        if (!el.hasAttribute(keep)) el.setAttribute(keep, el.getAttribute(a) || '');
-        el.setAttribute(a, lang === 'en' ? el.getAttribute('data-en-' + a) : el.getAttribute(keep));
-      });
-    });
-    document.documentElement.lang = lang;
-    document.title = META[lang].title;
-    var d = document.querySelector('meta[name="description"]');
-    if (d && META[lang].desc) d.content = META[lang].desc;
-    document.querySelectorAll('[data-lang-toggle]').forEach(function (b) {
-      b.textContent = lang === 'en' ? 'VI' : 'EN';
-      b.setAttribute('lang', lang === 'en' ? 'vi' : 'en');
-    });
-    current = lang;
-    try { localStorage.setItem('pgah-lang', lang); } catch (e) {}
-    try {
-      var u = new URL(location.href);
-      if (lang === 'en') u.searchParams.set('lang', 'en'); else u.searchParams.delete('lang');
-      history.replaceState(null, '', u);
-    } catch (e) {}
+  if (automatic && !cookie('pgah_lang')) {
+    const preferred = stored();
+    if (links.has(preferred)) {
+      remember(preferred);
+      if (preferred !== selected) {
+        location.replace(destination(links.get(preferred)));
+        return;
+      }
+    }
   }
-
-  var start = 'vi';
-  try {
-    var q = new URLSearchParams(location.search).get('lang');
-    if (q) start = q; else start = localStorage.getItem('pgah-lang') || 'vi';
-  } catch (e) {}
-  if (start === 'en') apply('en');
-
-  document.addEventListener('click', function (e) {
-    var b = e.target.closest && e.target.closest('[data-lang-toggle]');
-    if (b) apply(current === 'en' ? 'vi' : 'en');
+  for (const [language, link] of links) {
+    const original = new URL(link.getAttribute('href'), location.origin);
+    link.href = destination(original);
+    link.addEventListener('click', () => {
+      link.href = destination(original, new URL(location.href));
+      remember(language);
+    });
+  }
+  if (isPrivacy) {
+    window.addEventListener('hashchange', () => {
+      const current = new URL(location.href);
+      if (current.hash !== '#english') return;
+      remember('en');
+      const target = new URL('/en/privacy.html', location.origin);
+      target.search = current.search;
+      target.searchParams.delete('lang');
+      location.replace(target);
+    });
+  }
+  document.querySelector('[data-original-policy]')?.addEventListener('click', () => remember('vi'));
+  document.addEventListener('pointerdown', event => {
+    if (picker.open && !picker.contains(event.target)) picker.open = false;
+  });
+  picker.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && picker.open) {
+      event.preventDefault();
+      picker.open = false;
+      picker.querySelector('summary').focus();
+    }
   });
 })();

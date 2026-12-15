@@ -11,14 +11,16 @@ UPDATED = '15/12/2026'
 
 # Owner-confirmed facts and proposals. Set 'confirmed' True after the owner says yes.
 POLICY = {
-    'vat_included': None,          # True / False: is 349.000đ VAT-inclusive?
-    'delivery_time': {'value': '2–5 ngày làm việc kể từ khi đơn được xác nhận; nội tỉnh thường 1–2 ngày', 'confirmed': False},
-    'carrier': {'value': None, 'confirmed': False},
-    'support_hours': {'value': '8:00–17:30, thứ Hai đến thứ Bảy (trừ ngày lễ)', 'confirmed': False},
-    'complaint_ack': {'value': '24 giờ làm việc', 'confirmed': False},
-    'complaint_resolve': {'value': '7 ngày làm việc', 'confirmed': False},
-    'zalo': {'value': None, 'confirmed': False},   # e.g. '0853 202 202' if that number uses Zalo
-    'retention': {'value': 'trong thời gian cần thiết để thực hiện đơn hàng, bảo hành và nghĩa vụ kế toán, thuế theo quy định; tối đa 5 năm kể từ ngày giao dịch, trừ khi pháp luật yêu cầu khác', 'confirmed': False},
+    'vat_included': False,         # owner 15/12: giá chưa VAT
+    'vat_invoice_on_request': {'value': True, 'confirmed': False},  # VAT added only when the buyer asks for a VAT invoice
+    'delivery_time': {'value': '2–5 ngày làm việc kể từ khi đơn được xác nhận; nội tỉnh thường 1–2 ngày', 'confirmed': True},
+    'carrier': {'value': None, 'confirmed': True},   # not given: generic wording
+    'hotline': {'value': '0845 646 648', 'confirmed': True},   # owner 15/12: hotline hỗ trợ, có Zalo
+    'zalo': {'value': '0845 646 648', 'confirmed': True},
+    'support_hours': {'value': '8:00–17:30, thứ Hai đến thứ Bảy (trừ ngày lễ)', 'confirmed': True},
+    'complaint_ack': {'value': '24 giờ làm việc', 'confirmed': True},
+    'complaint_resolve': {'value': '7 ngày làm việc', 'confirmed': True},
+    'retention': {'value': 'trong thời gian cần thiết để thực hiện đơn hàng, bảo hành và nghĩa vụ kế toán, thuế theo quy định; tối đa 5 năm kể từ ngày giao dịch, trừ khi pháp luật yêu cầu khác', 'confirmed': True},
 }
 
 
@@ -40,12 +42,16 @@ def sections(seller, price_text, warranty_days, max_qty):
     """Ordered list of (slug, title, html). seller: dict with company, tax_id, address, phone, email."""
     s = {k: escape(str(v)) for k, v in seller.items() if v}
     phone, email = s['phone'], s['email']
-    contact = (f'Hotline <a href="tel:+84{seller["phone"].replace(" ", "")[1:]}">{phone}</a>'
-               + (f' (Zalo {escape(val("zalo"))})' if val('zalo') else '')
+    hot = val('hotline')
+    hot_href = '+84' + hot.replace(' ', '')[1:]
+    zalo = ' (có Zalo)' if val('zalo') == hot else (f', Zalo {escape(val("zalo"))}' if val('zalo') else '')
+    contact = (f'Hotline <a href="tel:{hot_href}">{escape(hot)}</a>{zalo}'
                + f', email <a href="mailto:{email}">{email}</a>')
     vat = POLICY['vat_included']
     vat_text = ('Giá niêm yết đã bao gồm thuế giá trị gia tăng (GTGT).' if vat is True else
-                'Giá niêm yết chưa bao gồm thuế giá trị gia tăng (GTGT).' if vat is False else
+                ('Giá niêm yết chưa bao gồm thuế giá trị gia tăng (GTGT).'
+                + (' Nếu cần hóa đơn GTGT, vui lòng báo shop khi đặt hàng (ghi chú trong đơn hoặc gọi hotline); shop sẽ báo phần thuế GTGT tính thêm theo thuế suất hiện hành trước khi xuất hóa đơn.'
+                   if val('vat_invoice_on_request') else '')) if vat is False else
                 '<mark class="todo">[cần bổ sung: giá đã gồm VAT hay chưa]</mark>')
     carrier = val('carrier')
     carrier_text = (f'Đơn vị vận chuyển: {escape(carrier)}.' if carrier else
@@ -53,7 +59,7 @@ def sections(seller, price_text, warranty_days, max_qty):
     return [
         ('gia', 'Chính sách giá', f"""
 <p>Giá bộ OBD-II ELM327 Bluetooth PG Auto Health được niêm yết công khai trên trang sản phẩm, hiện là <b>{price_text}</b> mỗi bộ, bằng đồng Việt Nam. {vat_text}</p>
-<p>Phí vận chuyển được tính riêng cho mỗi đơn và hiển thị ở bước đặt hàng. Tổng thanh toán (giá sản phẩm nhân số lượng cộng phí vận chuyển) được hiển thị đầy đủ trước khi bạn thanh toán, và đó là số tiền duy nhất bạn phải trả cho đơn hàng.</p>
+<p>Phí vận chuyển được tính riêng cho mỗi đơn và hiển thị ở bước đặt hàng. Tổng thanh toán (giá sản phẩm nhân số lượng cộng phí vận chuyển) được hiển thị đầy đủ trước khi bạn thanh toán, và đó là số tiền bạn trả cho đơn hàng.</p>
 <p>Giá có thể thay đổi theo từng thời điểm. Đơn đã thanh toán được giữ nguyên giá tại thời điểm đặt hàng. Ứng dụng PG Auto Health tải miễn phí; gói PRO trong ứng dụng, nếu có, được bán riêng trong ứng dụng theo giá hiển thị ở đó và không kèm trong giá thiết bị.</p>"""),
         ('thanh-toan', 'Chính sách thanh toán', f"""
 <p>Đơn hàng được thanh toán trực tuyến trước khi giao, bằng một trong hai cách:</p>

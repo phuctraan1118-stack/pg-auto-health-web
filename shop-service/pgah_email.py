@@ -11,7 +11,8 @@ SELLER = {
     'tax_id': '1102098797',
     'address': 'Số 14 đường số 7, KDC đường 10, xã Bến Lức, tỉnh Tây Ninh, Việt Nam',
     'phone': '0853 202 202',
-    'phone_href': '+84853202202',
+    'hotline': '0845 646 648',   # hỗ trợ khách, có Zalo (chủ shop 15/12)
+    'hotline_href': '+84845646648',
 }
 PLAY = 'https://play.google.com/store/apps/details?id=vn.phamgia.autohealth'
 APPSTORE = 'https://apps.apple.com/vn/app/pg-auto-health/id6841978661'
@@ -68,7 +69,7 @@ def _shell(preheader, body, base):
 <tr><td style="background:#ffffff;padding:36px 32px 8px">{body}</td></tr>
 <tr><td style="background:#ffffff;border-radius:0 0 18px 18px;padding:8px 32px 32px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid {LINE}"><tr>
-<td style="padding-top:20px;font:400 14px/1.6 {FONT};color:{MUTE}">Cần hỗ trợ? Gọi <a href="tel:{SELLER['phone_href']}" style="color:{INK};font-weight:600;text-decoration:none">{SELLER['phone']}</a> hoặc trả lời email này.</td>
+<td style="padding-top:20px;font:400 14px/1.6 {FONT};color:{MUTE}">Cần hỗ trợ? Gọi hoặc Zalo <a href="tel:{SELLER['hotline_href']}" style="color:{INK};font-weight:600;text-decoration:none">{SELLER['hotline']}</a>, hoặc trả lời email này.</td>
 </tr></table></td></tr>
 <tr><td style="padding:22px 24px 0;font:400 12px/1.7 {FONT};color:#7d8897;text-align:center">
 <b style="color:#4a5565">{e(SELLER['company'])}</b><br>MST {SELLER['tax_id']} · {e(SELLER['address'])}<br>
@@ -125,7 +126,7 @@ def _plain(row, cfg, intro, outro):
     if row['note']:
         lines.append(f'Ghi chú: {row["note"]}')
     lines += ['', outro, '',
-              f'Hỗ trợ: {SELLER["phone"]} · {cfg.public_base}/vi/chinh-sach-ban-hang.html',
+              f'Hỗ trợ (gọi/Zalo): {SELLER["hotline"]} · {cfg.public_base}/vi/chinh-sach-ban-hang.html',
               f'{SELLER["company"]} · MST {SELLER["tax_id"]}', SELLER['address']]
     return '\n'.join(lines) + '\n'
 

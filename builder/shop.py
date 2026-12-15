@@ -157,7 +157,7 @@ def footer_html():
 <div class="wrap shop-footer__grid">
 <div><b>{escape(company)}</b>
 <p>MST: {fact('tax_id', 'mã số thuế')}<br>Địa chỉ: {fact('address', 'địa chỉ')}<br>
-Điện thoại: {fact('phone', 'số điện thoại')} · Email: <a href="mailto:{SELLER['email']}">{SELLER['email']}</a></p>{moit}{policy_links}</div>
+Điện thoại: {fact('phone', 'số điện thoại')} · Hotline/Zalo hỗ trợ: {escape(policies.val('hotline'))}<br>Email: <a href="mailto:{SELLER['email']}">{SELLER['email']}</a></p>{moit}{policy_links}</div>
 <nav aria-label="Liên kết"><a href="/vi/">Trang chủ</a><a href="/vi/mua/">Mua bộ OBD</a><a href="/vi/chinh-sach-ban-hang.html">Chính sách bán hàng</a><a href="/vi/privacy.html">Quyền riêng tư</a><a href="/vi/sitemap.html">Sơ đồ trang web</a></nav>
 </div>
 <p class="wrap shop-footer__legal">© 2026 Phạm Gia · PG Auto Health. MoMo là nhãn hiệu của chủ sở hữu.</p>
@@ -461,6 +461,7 @@ def seller_block():
 <li>Mã số doanh nghiệp: {fact('tax_id', 'mã số thuế')}</li>
 <li>Địa chỉ: {fact('address', 'địa chỉ')}</li>
 <li>Điện thoại: {fact('phone', 'số điện thoại')}</li>
+<li>Hotline hỗ trợ (có Zalo): {escape(policies.val('hotline'))}</li>
 <li>Email: <a href="mailto:{SELLER['email']}">{SELLER['email']}</a></li>
 <li>Website: <a href="/vi/">pgautohealth.com</a></li>
 </ul>"""

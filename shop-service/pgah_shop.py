@@ -51,6 +51,7 @@ import pgah_admin
 import pgah_bank
 import pgah_kol
 import pgah_sales
+import pgah_mail
 import pgah_review
 import pgah_telegram
 import pgah_email
@@ -258,7 +259,7 @@ class Store:
         if folder:
             os.makedirs(folder, exist_ok=True)
         with self.connect() as db:
-            db.executescript(SCHEMA + pgah_telegram.SCHEMA + pgah_review.SCHEMA)
+            db.executescript(SCHEMA + pgah_telegram.SCHEMA + pgah_review.SCHEMA + pgah_mail.SCHEMA)
             columns = {r['name'] for r in db.execute('PRAGMA table_info(orders)')}
             if 'method' not in columns:
                 db.execute("ALTER TABLE orders ADD COLUMN method TEXT NOT NULL DEFAULT 'momo'")
@@ -372,7 +373,7 @@ class MoMo:
 # ---------------------------------------------------------------- helpers
 
 PHONE_RE = re.compile(r'^(?:\+?84|0)(?:3|5|7|8|9)\d{8}$')
-EMAIL_RE = re.compile(r'^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,}$')
+EMAIL_RE = pgah_admin.EMAIL_RE
 # Order code: PG + 8 digits, matching SePay's payment-code rule (prefix PG, 6-8 digits).
 # The older PG + yymmdd + 6 letters/digits form is still accepted for existing orders.
 CODE_RE = re.compile(r'^PG(?:[1-9]\d{7}|\d{6}[A-Z2-9]{6})$')
@@ -416,7 +417,9 @@ def validate_order(data, cfg):
         errors['name'] = 'Nhập họ tên người nhận.'
     if not PHONE_RE.match(phone):
         errors['phone'] = 'Số điện thoại Việt Nam chưa đúng.'
-    if email and not EMAIL_RE.match(email):
+    if not email:
+        errors['email'] = 'Nhập email để nhận xác nhận đơn và mã vận đơn.'
+    elif not EMAIL_RE.match(email):
         errors['email'] = 'Email chưa đúng.'
     if len(address) < 5:
         errors['address'] = 'Nhập số nhà, tên đường.'
@@ -482,7 +485,7 @@ def build_message(subject, text, html_body, to, reply_to=None):
 # ---------------------------------------------------------------- app
 
 class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixin,
-          pgah_review.ReviewMixin, pgah_kol.KolAdminMixin, pgah_sales.SalesMixin):
+          pgah_review.ReviewMixin, pgah_mail.MailMixin, pgah_kol.KolAdminMixin, pgah_sales.SalesMixin):
     def __init__(self, cfg):
         self.cfg = cfg
         self.store = Store(cfg.db_path)
@@ -494,6 +497,7 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
         self.load_bank()
         self.link_mails = {}     # KOL id -> time its dashboard link was last emailed
         self.telegram_wake = threading.Event()
+        self.mail_lock = threading.Lock()
 
     # rate limit for order creation, per client IP
     def allow(self, ip):
@@ -738,39 +742,6 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
             result.update(self.bank_info(row['code'], row['amount']))
         return 200, result
 
-    # ------------------------------------------------------------ email
-    def notify_paid(self, code):
-        c = self.cfg
-        self.telegram_wake.set()
-        if not (c.smtp_host and c.smtp_from):
-            return
-        with self.store.connect() as db:
-            row = db.execute('SELECT * FROM orders WHERE code=?', (code,)).fetchone()
-            if row is None or row['notified']:
-                return
-            db.execute('UPDATE orders SET notified=1 WHERE code=?', (code,))
-        messages = []
-        if c.notify_email:
-            messages.append(build_message(*pgah_email.shop_email(row, c), to=c.notify_email,
-                                          reply_to=row['email'] or None))
-        if row['email']:
-            messages.append(build_message(*pgah_email.buyer_email(row, c), to=row['email'],
-                                          reply_to=c.notify_email or None))
-        try:
-            smtp_cls = smtplib.SMTP_SSL if c.smtp_port == 465 else smtplib.SMTP
-            with smtp_cls(c.smtp_host, c.smtp_port, timeout=20) as smtp:
-                if smtp_cls is smtplib.SMTP:
-                    smtp.starttls()
-                if c.smtp_user:
-                    smtp.login(c.smtp_user, c.smtp_password)
-                for msg in messages:
-                    msg['From'] = c.smtp_from
-                    smtp.send_message(msg)
-        except Exception:
-            log.exception('email failed for %s', code)
-            with self.store.connect() as db:
-                db.execute('UPDATE orders SET notified=0 WHERE code=?', (code,))
-
     # ------------------------------------------------------------ admin
     def admin_ok(self, header):
         if not self.cfg.admin_password or not header or not header.startswith('Basic '):
@@ -949,10 +920,10 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
     def phone_ok(phone):
         return bool(PHONE_RE.match(phone))
 
-    def deliver_message(self, subject, text, html_body, to):
+    def deliver_message(self, subject, text, html_body, to, reply_to=None):
         """Send one HTML email; raises when it cannot be sent."""
         c = self.cfg
-        msg = build_message(subject, text, html_body, to=to, reply_to=c.notify_email or None)
+        msg = build_message(subject, text, html_body, to=to, reply_to=reply_to or c.notify_email or None)
         msg['From'] = c.smtp_from
         smtp_cls = smtplib.SMTP_SSL if c.smtp_port == 465 else smtplib.SMTP
         with smtp_cls(c.smtp_host, c.smtp_port, timeout=20) as smtp:
@@ -1273,6 +1244,7 @@ def main():
     app.start_polling()
     app.start_telegram()
     app.start_review()
+    app.start_mail()
     server = ThreadingHTTPServer(('127.0.0.1', cfg.port), make_handler(app))
     log.info('pgah-shop on 127.0.0.1:%s open=%s methods=%s momo_endpoint=%s', cfg.port,
              cfg.accepting, ','.join(cfg.methods) or '-', cfg.momo_endpoint)

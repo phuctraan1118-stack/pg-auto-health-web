@@ -19,7 +19,7 @@ class BankTests(unittest.TestCase):
         app.deliver_message = lambda s, t, h, to: self.mails.append((to, s, t)); return app
     def tearDown(self): self.env.stop(); self.tmp.cleanup()
     def otp(self): return re.search(r'Mã xác nhận: (\d{6})', self.mails[-1][2]).group(1)
-    def buy(self): return self.app.create_order(dict(name='Khách', phone='0901234567', province='Tây Ninh', ward='Bến Lức', address='14 Đường 7', qty=1, method='bank', agree=True, expected_amount=349000), 'x')
+    def buy(self): return self.app.create_order(dict(name='Khách', phone='0901234567', email='k@example.com', province='Tây Ninh', ward='Bến Lức', address='14 Đường 7', qty=1, method='bank', agree=True, expected_amount=349000), 'x')
 
     def test_change_needs_code_then_applies_and_survives_restart(self):
         self.assertTrue(self.app.bank_start(NEW)[0]); self.assertEqual(self.mails[0][0], 'shop@b.vn')

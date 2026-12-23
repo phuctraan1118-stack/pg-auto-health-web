@@ -57,7 +57,7 @@ class GhtkTests(unittest.TestCase):
             'GHTK_WEBHOOK_SECRET': SECRET, 'GHTK_PICK_NAME': 'Shop', 'GHTK_PICK_TEL': '0900000000', 'GHTK_PICK_ADDRESS': 'Số 14',
             'GHTK_PICK_WARD': 'Xã Bến Lức', 'GHTK_PICK_PROVINCE': 'Tây Ninh'})
         self.env.start(); self.app = shop.App(shop.Config()); self.mails = []
-        self.app.deliver_message = lambda *a, to: self.mails.append((to, a))
+        self.app.deliver_message = lambda *a, to, reply_to=None: self.mails.append((to, a))
         self.n = 0
     def tearDown(self):
         self.env.stop(); self.fake.shutdown(); self.fake.server_close(); time.sleep(.02); self.tmp.cleanup()

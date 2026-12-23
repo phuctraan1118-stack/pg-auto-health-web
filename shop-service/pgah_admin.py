@@ -25,6 +25,7 @@ log = logging.getLogger('pgah-shop.admin')
 
 LABEL_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._\-]{4,59}$')
 ORDER_CODE_RE = re.compile(r'^PG[A-Z0-9]{6,16}$')
+EMAIL_RE = re.compile(r'^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,}$')
 PHONE_DIGITS = re.compile(r'\D')
 CLAIM_SECONDS = 120        # a "creating" claim older than this means the service stopped midway
 UNPAID_DAYS = 3            # older unpaid orders move out of the daily queue
@@ -418,24 +419,6 @@ class AdminMixin:
         self.telegram_wake.set()
         return True, f'{code}: đã lưu thông tin người nhận.'
 
-    def _mail_shipped(self, code):
-        """Tell the buyer the tracking code, once per shipment."""
-        with self.store.connect() as db:
-            r = db.execute('SELECT * FROM orders WHERE code=?', (code,)).fetchone()
-            if not r['email'] or not r['ship_label'] or r['ship_mailed'] == r['ship_label'] or not self.mail_ready:
-                return
-            db.execute('UPDATE orders SET ship_mailed=ship_label WHERE code=?', (code,))
-
-        def send():
-            try:
-                self.deliver_message(*pgah_email.shipped_email(r, self.cfg), to=r['email'])
-            except Exception:
-                log.exception('shipping email failed for %s', code)
-                with self.store.connect() as db:
-                    db.execute('UPDATE orders SET ship_mailed=NULL WHERE code=? AND ship_label=?', (code, r['ship_label']))
-                    self.store.event(db, code, 'ship_mail_failed')
-        threading.Thread(target=send, daemon=True).start()
-
     # ------------------------------------------------------------ admin actions
     def admin_ship_action(self, action, form, lists):
         """Returns (message, tab, code to open)."""
@@ -454,7 +437,8 @@ class AdminMixin:
         handlers = {'link': lambda: self.ship_link(code, form.get('label'), form.get('force') == '1'),
                     'cancel': lambda: self.ship_cancel(code), 'again': lambda: self.ship_again(code),
                     'refresh': lambda: self.ship_refresh(code), 'address': lambda: self.edit_address(code, form),
-                    'approve': lambda: self.address_approve(code, form.get('mark'), form.get('choice'))}
+                    'approve': lambda: self.address_approve(code, form.get('mark'), form.get('choice')),
+                    'mail': lambda: self.mail_again(code, form.get('kind'), form.get('email'))}
         if action not in handlers:
             return 'Thao tác không hợp lệ.', 'ship', ''
         _, message = handlers[action]()
@@ -675,6 +659,7 @@ class AdminMixin:
                     out.append(self._post('again', code, 'Gửi lại, tạo vận đơn mới',
                                           confirm=f'Đưa {code} về mục Cần gửi?'))
         out.append('<h3>Hành trình đơn</h3>' + self._journey(r))
+        out.append(self.mail_box(r))
         if b == 'ship':
             fields = ''.join(f'<label for="a-{k}">{t}</label><input id="a-{k}" name="{k}" value="{e(r[k] or "")}">'
                              for k, t in (('name', 'Người nhận'), ('phone', 'Số điện thoại'), ('address', 'Số nhà, đường'),

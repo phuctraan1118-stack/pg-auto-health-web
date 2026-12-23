@@ -9,7 +9,7 @@ class ShopTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory()
         self.env=patch.dict(os.environ, {'DB_PATH':str(Path(self.tmp.name)/'orders.db'), 'SHOP_OPEN':'1','PRICE_VND':'349000','SHIPPING_FEE_VND':'30000','MAX_QTY':'50','VAT_RATE_BPS':'1000','SEPAY_API_KEY':'test-only','SEPAY_BANK':'MBBank','SEPAY_ACCOUNT':'test','MOMO_PARTNER_CODE':'test','MOMO_ACCESS_KEY':'test','MOMO_SECRET_KEY':'test','SMTP_HOST':''})
         self.env.start(); self.app=shop.App(shop.Config())
-        self.order=dict(name='Khách kiểm thử',phone='0901234567',email='',province='Tây Ninh',ward='Bến Lức',address='14 Đường số 7',qty=1,method='bank',agree=True,expected_amount=413900)
+        self.order=dict(name='Khách kiểm thử',phone='0901234567',email='k@example.com',province='Tây Ninh',ward='Bến Lức',address='14 Đường số 7',qty=1,method='bank',agree=True,expected_amount=413900)
     def tearDown(self): self.env.stop();self.tmp.cleanup()
     def test_tax_and_shipping(self):
         self.assertEqual(self.app.totals(1)['amount'],413900)
@@ -154,7 +154,7 @@ class InclusiveTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory()
         self.env=patch.dict(os.environ, {'DB_PATH':str(Path(self.tmp.name)/'orders.db'),'SHOP_OPEN':'1','PRICE_VND':'349000','SHIPPING_FEE_VND':'0','MAX_QTY':'50','VAT_RATE_BPS':'1000','PRICE_INCLUDES_VAT':'1','SEPAY_API_KEY':'k','SEPAY_BANK':'MBBank','SEPAY_ACCOUNT':'1','SMTP_HOST':''})
         self.env.start(); self.app=shop.App(shop.Config())
-        self.order=dict(name='Khách',phone='0901234567',province='Tây Ninh',ward='Bến Lức',address='14 Đường số 7',qty=1,method='bank',agree=True)
+        self.order=dict(name='Khách',phone='0901234567', email='k@example.com',province='Tây Ninh',ward='Bến Lức',address='14 Đường số 7',qty=1,method='bank',agree=True)
     def tearDown(self): self.env.stop();self.tmp.cleanup()
     def test_totals(self):
         self.assertEqual(self.app.totals(1),dict(subtotal=349000,discount_bps=0,discount_amount=0,vat_rate_bps=1000,vat_included=True,vat_amount=31727,shipping_fee=0,amount=349000))

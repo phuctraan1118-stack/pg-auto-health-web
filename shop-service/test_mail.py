@@ -51,6 +51,23 @@ class MailTests(test_ghtk.GhtkTests):
         self.broken = set(); self.later(61); self.assertIn('vận đơn', self.mails[-1][1]); n = len(self.mails); self.app._mail_shipped(c); time.sleep(.1); self.assertEqual(len(self.mails), n)
         d = self.order(); self.broken = {'k@x.vn'}; self.app.ship_create(d); time.sleep(.1); self.app.ship_cancel(d); self.broken = set(); self.later(61)
         self.assertEqual(len(self.mails), n); self.app.ship_create(d); time.sleep(.1); self.assertEqual(len(self.mails), n + 1)
+    def test_delivered_mail(self):
+        now = pm.now_iso(); c = self.order(); self.app.ship_create(c); time.sleep(.1); L = self.row(c)['ship_label']; self.mails.clear()
+        self.hook(L, 5, now); self.app.mail_once(); self.assertEqual(self.mails, []); self.assertIn('Sẽ tự gửi lúc', self.page(c))
+        self.hook(L, 9, now); self.later(1900); self.assertEqual(self.mails, []); self.assertIsNone(self.row_of(c, 'delivered'))        # taken back
+        self.hook(L, 5, now); self.hook(L, 5, now); self.later(1900); self.assertEqual(self.to(), ['k@x.vn']); self.assertIn('đã giao thành công', self.mails[0][1])
+        self.hook(L, 6, now); self.hook(L, 9, now); self.hook(L, 5, now); self.later(9e5); self.assertEqual(len(self.mails), 1)        # told once
+        self.assertIn('đã gửi mail đã giao hàng', self.app.admin_ship_action('mail', {'code': c, 'kind': 'delivered', 'email': 'k@x.vn'}, {})[0]); self.assertEqual(len(self.mails), 2)
+    def test_delivered_mail_not_sent(self):
+        now = pm.now_iso(); a, b, d = self.order(email=''), self.order(), self.order()
+        for c in (a, b, d): self.app.ship_create(c)
+        time.sleep(.1); self.mails.clear(); self.hook(self.row(a)['ship_label'], 5, now); self.hook(self.row(b)['ship_label'], 5, '2026-12-01T10:00:00+07:00')
+        self.app.set_fulfilment(d, 'done'); self.later(9e5); self.assertEqual(self.mails, []); self.assertIn('Gửi ngay', self.page(d))
+        self.assertIn('chưa có mail', self.app.admin_ship_action('mail', {'code': self.order(), 'kind': 'delivered', 'email': 'k@x.vn'}, {})[0])
+    def test_delivered_text(self):
+        c = self.order(name='<b>Lan', qty=2); s, text, body = pm.pgah_email.delivered_email(self.row(c), self.app.cfg)
+        for want in (c, 'Kết nối OBD', '30 ngày', '7 ngày', '0845 646 648', 'x2'): self.assertIn(want, text); self.assertIn(want, body)
+        self.assertNotIn('<b>Lan', body); self.assertIn('&lt;b&gt;Lan', body)
     def test_older_orders(self):
         a, b = self.order(notified=1), self.order(email='', notified=1); self.assertIn('<span class="ok">Đã gửi.', self.page(a)); self.assertIn('không để lại email', self.page(b))
         self.assertIn('đã gửi', self.app.admin_ship_action('mail', {'code': b, 'kind': 'paid', 'email': 'b@x.vn'}, {})[0]); self.assertNotIn('Mail cho khách', self.page(self.order(status='pending')))

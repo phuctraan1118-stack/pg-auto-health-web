@@ -1,4 +1,4 @@
-"""Order emails with a memory: payment receipt, shop notice and tracking code.
+"""Order emails with a memory: payment receipt, shop notice, tracking code and delivery.
 
 Every mail is a row in mail_log, so one that fails is tried again, also after a restart, and the
 order page shows what became of it. "Sent" means the mail provider accepted it.
@@ -7,19 +7,23 @@ import html
 import logging
 import threading
 import time
+from datetime import datetime, timedelta
 
 import pgah_email
-from pgah_admin import EMAIL_RE, now_iso, when
+from pgah_admin import EMAIL_RE, VN, now_iso, when
 
 log = logging.getLogger('pgah-shop.mail')
 # Long enough to outlast a daily sending limit; after these the owner has to press the button.
 RETRY_SECONDS = (60, 300, 1800, 7200, 21600, 43200, 43200)
-KINDS = {'paid': 'Xác nhận đơn', 'shipped': 'Mã vận đơn'}    # the mails a buyer gets; 'shop' goes to the owner
+DELIVERED_WAIT = 1800                # GHTK sometimes takes "delivered" back; only a delivery that stands is mailed
+DELIVERED_MAX_AGE = timedelta(days=3)      # an old shipment attached late is not news
+BUILD = {'paid': pgah_email.buyer_email, 'shipped': pgah_email.shipped_email, 'delivered': pgah_email.delivered_email}
+KINDS = {'paid': 'Xác nhận đơn', 'shipped': 'Mã vận đơn', 'delivered': 'Đã giao hàng'}    # the mails a buyer gets; 'shop' goes to the owner
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mail_log (
   code TEXT NOT NULL,
-  kind TEXT NOT NULL,               -- paid, shipped, shop
+  kind TEXT NOT NULL,               -- paid, shipped, delivered, shop
   tries INTEGER NOT NULL DEFAULT 0,
   next_at REAL,                     -- unix time of the next try, NULL when done or given up
   sent_at TEXT,
@@ -32,8 +36,8 @@ CREATE TABLE IF NOT EXISTS mail_log (
 class MailMixin:
     """Needs cfg, store, mail_ready, mail_lock, telegram_wake, _post and deliver_message from App."""
 
-    def mail_queue(self, db, code, kind):
-        db.execute('INSERT OR REPLACE INTO mail_log(code,kind,next_at) VALUES(?,?,?)', (code, kind, time.time()))
+    def mail_queue(self, db, code, kind, wait=0):
+        db.execute('INSERT OR REPLACE INTO mail_log(code,kind,next_at) VALUES(?,?,?)', (code, kind, time.time() + wait))
 
     def notify_paid(self, code):
         """Queue the receipt and the shop notice once, then send. Runs in its own thread."""
@@ -61,6 +65,12 @@ class MailMixin:
             self.mail_queue(db, code, 'shipped')
         threading.Thread(target=self.mail_once, args=(code,), daemon=True).start()
 
+    def mail_delivered(self, db, r, at):
+        """GHTK has just reported the delivery. Each order is told once, whatever GHTK reports later."""
+        if self.mail_ready and r['email'] and datetime.now(VN) - datetime.fromisoformat(at) < DELIVERED_MAX_AGE \
+                and not db.execute("SELECT 1 FROM mail_log WHERE code=? AND kind='delivered'", (r['code'],)).fetchone():
+            self.mail_queue(db, r['code'], 'delivered', DELIVERED_WAIT)
+
     def mail_once(self, code=None):
         """Send everything that is due, of one order or of all. One caller at a time, so nothing goes out twice."""
         with self.mail_lock:
@@ -73,6 +83,10 @@ class MailMixin:
 
     def _mail_send(self, r):
         code, kind, tries, sent, error, again = r['code'], r['kind'], r['tries'] + 1, None, None, None
+        if kind == 'delivered' and r['fulfilment'] != 'done':     # taken back: forget it, the next delivery is mailed
+            with self.store.connect() as db:
+                db.execute('DELETE FROM mail_log WHERE code=? AND kind=?', (code, kind))
+            return
         if kind == 'shipped' and not r['ship_label']:       # the shipment was cancelled meanwhile
             error, tries = 'Vận đơn đã hủy trước khi gửi.', r['tries']
         else:
@@ -80,8 +94,7 @@ class MailMixin:
                 if kind == 'shop':
                     self.deliver_message(*pgah_email.shop_email(r, self.cfg), to=self.cfg.notify_email, reply_to=r['email'])
                 else:
-                    build = pgah_email.buyer_email if kind == 'paid' else pgah_email.shipped_email
-                    self.deliver_message(*build(r, self.cfg), to=r['email'])
+                    self.deliver_message(*BUILD[kind](r, self.cfg), to=r['email'])
                 sent = now_iso()
             except Exception as exc:
                 error = f'Máy chủ mail báo lỗi ({type(exc).__name__}).'
@@ -101,7 +114,7 @@ class MailMixin:
             return False, 'Email chưa đúng.'
         with self.store.connect() as db:
             r = db.execute('SELECT * FROM orders WHERE code=?', (code,)).fetchone()
-            if r is None or r['status'] != 'paid' or (kind == 'shipped' and not r['ship_label']):
+            if r is None or r['status'] != 'paid' or not self._mail_applies(r, kind):
                 return False, 'Đơn này chưa có mail để gửi.'
             if email != (r['email'] or ''):
                 db.execute('UPDATE orders SET email=?, updated_at=? WHERE code=?', (email, now_iso(), code))
@@ -115,6 +128,10 @@ class MailMixin:
         return bool(m['sent_at']), f'{code}: đã gửi mail {KINDS[kind].lower()} tới {email}.' if m['sent_at'] else \
             f'{code}: chưa gửi được mail. {m["error"] or ""} Hệ thống sẽ tự gửi lại.'
 
+    @staticmethod
+    def _mail_applies(r, kind):
+        return {'paid': True, 'shipped': bool(r['ship_label']), 'delivered': r['fulfilment'] == 'done'}[kind]
+
     def mail_box(self, r):
         """State of the buyer's mails, for the order panel."""
         if r['status'] != 'paid':
@@ -122,13 +139,16 @@ class MailMixin:
         e = html.escape
         with self.store.connect() as db:
             rows = {m['kind']: m for m in db.execute('SELECT * FROM mail_log WHERE code=?', (r['code'],))}
-        items, stuck = [], False
+        items = []
         for kind, title in KINDS.items():
-            if kind == 'shipped' and not r['ship_label']:
+            if not self._mail_applies(r, kind):
                 continue
-            m, before = rows.get(kind), r['notified'] if kind == 'paid' else r['ship_mailed'] == r['ship_label']
+            m = rows.get(kind)
+            before = {'paid': r['notified'], 'shipped': r['ship_mailed'] == r['ship_label'], 'delivered': False}[kind]
             if m and m['sent_at']:
                 text, ok = f'Đã gửi {when(m["sent_at"])}', True
+            elif m and m['next_at'] and not m['tries'] and m['next_at'] > time.time() + 60:
+                text, ok = f'Sẽ tự gửi lúc {datetime.fromtimestamp(m["next_at"], VN):%H:%M}.', True
             elif m and m['next_at']:
                 text, ok = ((m['error'] + ' ') if m['error'] else '') + 'Đang chờ gửi lại.' if m['tries'] else 'Đang gửi.', False
             elif m:
@@ -139,13 +159,13 @@ class MailMixin:
                 text, ok = 'Đã gửi.', True                  # from before mails were logged
             else:
                 text, ok = 'Chưa gửi.', False
-            stuck = stuck or not ok
-            form = self._post('mail', r['code'], 'Gửi lại' if ok else 'Gửi', inner=(
+            sent = bool(m['sent_at']) if m else bool(before)
+            form = self._post('mail', r['code'], 'Gửi lại' if sent else 'Gửi', inner=(
                 f'<input type="hidden" name="kind" value="{kind}"><label for="m-{kind}">Gửi tới</label>'
                 f'<input id="m-{kind}" name="email" type="email" required value="{e(r["email"] or "")}">'),
-                confirm=f'Khách đã được gửi mail này. Gửi thêm lần nữa?' if ok else '')
+                confirm='Khách đã được gửi mail này. Gửi thêm lần nữa?' if sent else '')
             items.append(f'<dt>{title}</dt><dd><span class="{"ok" if ok else "bad"}">{e(text)}</span>'
-                         f'<details><summary>{"Gửi lại" if ok else "Gửi ngay"}</summary>{form}</details></dd>')
+                         f'<details><summary>{"Gửi lại" if sent else "Gửi ngay"}</summary>{form}</details></dd>')
         return f'<h3>Mail cho khách</h3><dl>{"".join(items)}</dl>'
 
     def start_mail(self):

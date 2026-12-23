@@ -244,6 +244,7 @@ class AdminMixin:
         if status in pgah_ghtk.DELIVERED and f in ('new', 'shipped'):
             # done_at starts the return window used for KOL commission.
             db.execute("UPDATE orders SET fulfilment='done', done_at=COALESCE(done_at,?) WHERE code=?", (at or now, code))
+            self.mail_delivered(db, r, at or now)
         elif status in pgah_ghtk.MOVING and f == 'new':
             db.execute("UPDATE orders SET fulfilment='shipped' WHERE code=?", (code,))
         elif status in pgah_ghtk.FAILED and f == 'done' and r['ship_status'] in pgah_ghtk.DELIVERED:

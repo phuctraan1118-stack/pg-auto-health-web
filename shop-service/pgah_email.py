@@ -222,3 +222,46 @@ def shipped_email(row, cfg):
             'Bạn không phải trả thêm tiền khi nhận hàng và được mở xem trước khi nhận.\n\n'
             f'Hỗ trợ (gọi/Zalo): {SELLER["hotline"]}\n{SELLER["company"]}\n')
     return subject, text, html
+
+
+def delivered_email(row, cfg):
+    """Sent after GHTK reports the delivery: how to connect, warranty and returns. The facts repeat
+    /vi/mua/ and /vi/chinh-sach-ban-hang.html; change them together."""
+    e, base = escape, cfg.public_base
+    code = row['code']
+    subject = f'Đơn {code} đã giao thành công · PG Auto Health'
+    steps = (('Cắm bộ đọc', 'Đỗ xe an toàn, cắm bộ đọc vào cổng OBD-II 16 chân của xe, thường nằm dưới vô lăng.'),
+             ('Bật khóa điện và Bluetooth', 'Bật khóa điện, bật Bluetooth trên điện thoại rồi mở ứng dụng PG Auto Health.'),
+             ('Chọn thiết bị trong ứng dụng', 'Chọn Kết nối OBD, chọn thiết bị và để giao thức Tự động. Trên iPhone, chọn bộ OBD ngay trong ứng dụng.'))
+    step_rows = ''.join(
+        f'<tr><td width="34" valign="top" style="padding:0 0 14px"><div style="width:24px;height:24px;border-radius:12px;background:{TEAL};color:#ffffff;font:700 12px/24px {FONT};text-align:center">{n}</div></td>'
+        f'<td valign="top" style="padding:2px 0 14px;font:400 14px/1.55 {FONT};color:{MUTE}"><b style="color:{INK}">{t}</b><br>{d}</td></tr>'
+        for n, (t, d) in enumerate(steps, 1))
+    policies = (('Bảo hành 30 ngày', 'kể từ ngày nhận hàng, cho lỗi phần cứng khi dùng đúng hướng dẫn.'),
+                ('Đổi trả trong 7 ngày', 'kể từ ngày nhận hàng nếu giao sai, thiếu hoặc sản phẩm lỗi do nhà sản xuất. Shop chịu phí gửi. Giữ lại hộp và phụ kiện.'))
+    policy_rows = ''.join(f'<p style="margin:0 0 8px;font:400 14px/1.6 {FONT};color:{MUTE}"><b style="color:{INK}">{t}</b> {d}</p>'
+                          for t, d in policies)
+    head = f'margin:26px 0 14px;font:700 13px/1 {FONT};color:{MUTE};letter-spacing:.06em;text-transform:uppercase'
+    button = f'display:inline-block;padding:11px 18px;border-radius:999px;background:{DARK};color:#ffffff;font:600 14px/1 {FONT};text-decoration:none'
+    body = f"""<p style="margin:0 0 10px"><span style="display:inline-block;padding:6px 12px;border-radius:999px;background:#e7f8f1;color:#0a7d5a;font:600 12px/1 {FONT};letter-spacing:.03em">ĐÃ GIAO HÀNG</span></p>
+<h1 style="margin:0 0 10px;font:700 26px/1.25 {FONT};color:{INK};letter-spacing:-.01em">{e(row['name'])}, đơn hàng đã giao thành công</h1>
+<p style="margin:0;font:400 15px/1.65 {FONT};color:{MUTE}">Giao Hàng Tiết Kiệm báo đơn <b style="color:{INK}">{e(code)}</b> ({e(cfg.product_name)} x{row['qty']}) đã đến tay bạn. Cảm ơn bạn đã chọn PG Auto Health. Nếu bạn chưa nhận được hàng, gọi ngay <a href="tel:{SELLER['hotline_href']}" style="color:{INK};font-weight:600;text-decoration:none">{SELLER['hotline']}</a> để shop kiểm tra.</p>
+<p style="{head}">Kết nối trong 3 bước</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{step_rows}</table>
+<p style="margin:0 0 16px;font:400 13px/1.6 {FONT};color:{MUTE}">Không thao tác ứng dụng khi đang lái xe. Các thông số hiển thị tùy theo xe.</p>
+<table role="presentation" cellpadding="0" cellspacing="0"><tr>
+<td style="padding-right:10px"><a href="{APPSTORE}" style="{button}">App Store</a></td>
+<td><a href="{PLAY}" style="{button}">Google Play</a></td></tr></table>
+<p style="{head}">Bảo hành và đổi trả</p>
+{policy_rows}
+<p style="margin:0 0 26px;font:400 14px/1.6 {FONT}"><a href="{base}/vi/chinh-sach-ban-hang.html" style="color:#0a7d5a">Xem chính sách đầy đủ</a></p>"""
+    html = _shell('Hướng dẫn kết nối trong 3 bước, bảo hành 30 ngày và đổi trả 7 ngày.', body, base)
+    text = '\n'.join([
+        f'{row["name"]}, Giao Hàng Tiết Kiệm báo đơn {code} ({cfg.product_name} x{row["qty"]}) đã giao thành công.',
+        f'Nếu bạn chưa nhận được hàng, gọi ngay {SELLER["hotline"]} để shop kiểm tra.', '', 'Kết nối trong 3 bước:',
+        *(f'{n}. {t}: {d}' for n, (t, d) in enumerate(steps, 1)),
+        'Không thao tác ứng dụng khi đang lái xe. Các thông số hiển thị tùy theo xe.',
+        f'Tải ứng dụng: {APPSTORE} · {PLAY}', '', *(f'{t} {d}' for t, d in policies),
+        f'Chính sách đầy đủ: {base}/vi/chinh-sach-ban-hang.html', '',
+        f'Hỗ trợ (gọi/Zalo): {SELLER["hotline"]}', SELLER['company'], ''])
+    return subject, text, html

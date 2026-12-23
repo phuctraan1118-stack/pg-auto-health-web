@@ -22,6 +22,7 @@ Endpoints
   POST /api/shop/admin/orders/<code>    set fulfilment status (Basic auth)
   GET  /api/shop/kol/check?code=X       is a KOL referral code active (public)
   POST /api/shop/kol/register           KOL self-registration, owner approves
+  POST /api/shop/kol/link               email the dashboard link to a registered KOL again
   GET  /api/shop/kol/me                 KOL dashboard (header X-KOL-Token)
   GET  /api/shop/admin/kol              KOL list, approvals, commissions, payouts
   POST /api/shop/admin/kol/<action>     add | approve | status | link | payout | bank
@@ -48,6 +49,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pgah_admin
 import pgah_bank
+import pgah_kol
+import pgah_sales
 import pgah_telegram
 import pgah_email
 import pgah_ghtk
@@ -268,6 +271,10 @@ class Store:
             for name, kind in pgah_admin.SHIP_COLUMNS.items():
                 if name not in columns:
                     db.execute(f'ALTER TABLE orders ADD COLUMN {name} {kind}')
+            kol_columns = {r['name'] for r in db.execute('PRAGMA table_info(kols)')}
+            for name in pgah_kol.KOL_COLUMNS:
+                if name not in kol_columns:
+                    db.execute(f'ALTER TABLE kols ADD COLUMN {name} TEXT')
 
     @contextlib.contextmanager
     def connect(self):
@@ -473,7 +480,8 @@ def build_message(subject, text, html_body, to, reply_to=None):
 
 # ---------------------------------------------------------------- app
 
-class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixin):
+class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixin,
+          pgah_kol.KolAdminMixin, pgah_sales.SalesMixin):
     def __init__(self, cfg):
         self.cfg = cfg
         self.store = Store(cfg.db_path)
@@ -483,6 +491,7 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
         self.hits = {}
         self.lock = threading.Lock()
         self.load_bank()
+        self.link_mails = {}     # KOL id -> time its dashboard link was last emailed
         self.telegram_wake = threading.Event()
 
     # rate limit for order creation, per client IP
@@ -844,7 +853,7 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
             year = (r['paid_at'] or r['created_at'])[:4]
             net = r['qty'] * r['unit_price'] - r['discount_amount']
             item = {'code': r['code'], 'paid_at': r['paid_at'] or r['created_at'], 'year': year,
-                    'qty': r['qty'], 'net': net, 'commission': 0, 'low': 0, 'high': 0}
+                    'qty': r['qty'], 'net': net, 'commission': 0, 'low': 0, 'high': 0, 'done_at': r['done_at']}
             if r['fulfilment'] in ('cancelled', 'returned'):
                 item['state'] = 'void'
             else:
@@ -888,6 +897,11 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
         orders = [{'ref': '…' + i['code'][-4:], 'paid_at': i['paid_at'][:10], 'qty': i['qty'],
                    'net': i['net'], 'commission': i['commission'], 'state': i['state'],
                    'eligible_on': i.get('eligible_on')} for i in reversed(summary['ledger'])]
+        stages = pgah_kol.dashboard_stages(summary)
+        paid = stages.pop('paid_codes')
+        for order, item in zip(orders, reversed(summary['ledger'])):
+            if item['code'] in paid:
+                order['state'] = 'paid'
         return 200, {
             'name': kol['name'], 'code': kol['code'], 'status': kol['status'],
             'link': f'{c.public_base}/vi/mua/?ref={kol["code"]}',
@@ -896,7 +910,35 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
             'year': summary['year'], 'units_year': summary['units_year'],
             'eligible': summary['eligible'], 'waiting': summary['waiting'],
             'paid_out': summary['paid_out'], 'balance': summary['balance'],
-            'orders': orders[:200], 'payouts': payouts}
+            'orders': orders[:200], 'payouts': payouts, 'stages': stages,
+            'pay_day': pgah_kol.next_pay_day(datetime.now(VN).date()).isoformat(),
+            'bank': f'{kol["bank_code"]}, số cuối {kol["bank_account"][-4:]}' if kol['bank_account'] else ''}
+
+    def kol_send_link(self, data, ip):
+        """Email the dashboard link again. The answer never tells whether the address is a KOL's."""
+        email = clean(data.get('email'), 254)
+        if not EMAIL_RE.match(email):
+            return 422, {'error': 'validation', 'message': 'Email chưa đúng.'}
+        if not self.mail_ready:
+            return 503, {'error': 'unavailable', 'message': 'Chưa gửi được email. Nhắn Zalo 0845 646 648 để nhận link.'}
+        if not self.allow('kol-link:' + ip):
+            return 429, {'error': 'rate_limited', 'message': 'Bạn gửi quá nhiều lần. Vui lòng thử lại sau.'}
+        with self.store.connect() as db:
+            kols = [dict(r) for r in db.execute("SELECT * FROM kols WHERE email=? COLLATE NOCASE AND status IN ('active','paused')", (email,))]
+        for kol in kols:
+            with self.lock:
+                recent = time.time() - self.link_mails.get(kol['id'], 0) < 600
+                if not recent:
+                    self.link_mails[kol['id']] = time.time()
+            if not recent:
+                threading.Thread(target=self.kol_link_mail, args=(kol,), daemon=True).start()
+        return 200, {'ok': True}
+
+    def kol_link_mail(self, kol):
+        self.send_mail(kol['email'], 'Link theo dõi hoa hồng PG Auto Health',
+                       f'Chào {kol["name"]},\n\nLink trang theo dõi hoa hồng của bạn (giữ riêng, không chia sẻ):\n'
+                       f'{self.cfg.public_base}/vi/kol/tai-khoan/#t={kol["token"]}\n\n'
+                       'Nếu bạn không yêu cầu, có thể bỏ qua thư này.\nHỗ trợ: Zalo/hotline 0845 646 648.\n')
 
     @property
     def mail_ready(self):
@@ -997,7 +1039,12 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
                 db.execute('UPDATE kols SET token=? WHERE id=?', (secrets.token_urlsafe(24), kol['id']))
                 self.store.event(db, None, 'kol_new_link', kol['code'])
             elif action == 'bank':
-                db.execute('UPDATE kols SET bank=? WHERE id=?', (e(form.get('bank'), 200), kol['id']))
+                account = pgah_kol.parse_bank(form)
+                if account is None:
+                    return 'Tài khoản chưa đúng. Chọn ngân hàng, nhập số tài khoản và tên chủ tài khoản.'
+                db.execute('UPDATE kols SET bank=?, bank_code=?, bank_account=?, bank_holder=? WHERE id=?',
+                           (' '.join(account), *account, kol['id']))
+                self.store.event(db, None, 'kol_bank', {'kol': kol['code'], 'account': account[1][-4:]})
             elif action == 'payout':
                 try:
                     amount = int(re.sub(r'[^\d]', '', form.get('amount', '')) or 0)
@@ -1005,79 +1052,15 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
                     amount = 0
                 if amount <= 0:
                     return 'Nhập số tiền đã chuyển.'
+                balance = self.kol_summary(db, kol)['balance']
+                if amount > balance:
+                    return f'Chỉ còn cần trả {money(max(balance, 0))}, chưa ghi nhận {money(amount)}.'
                 db.execute('INSERT INTO kol_payouts(kol_id,at,amount,note) VALUES(?,?,?,?)',
                            (kol['id'], now_iso(), amount, e(form.get('note'), 200)))
                 self.store.event(db, None, 'kol_payout', {'kol': kol['code'], 'amount': amount})
             else:
                 return 'Thao tác không hợp lệ.'
         return None
-
-    def admin_kol_page(self, flash=''):
-        esc = html.escape
-        c = self.cfg
-        with self.store.connect() as db:
-            kols = db.execute("SELECT * FROM kols ORDER BY CASE status WHEN 'pending' THEN 0 "
-                              "WHEN 'active' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, id DESC").fetchall()
-            rows = []
-            total_due = 0
-            for k in kols:
-                s = self.kol_summary(db, k)
-                if k['status'] == 'pending':
-                    action = (f'<form method="post" action="{PREFIX}/admin/kol/approve"><input type="hidden" '
-                              f'name="id" value="{k["id"]}">Mã <input name="code" size="10" '
-                              f'value="{esc(suggest_kol_code(k["name"]))}"> <button>Duyệt</button></form>'
-                              f'<form method="post" action="{PREFIX}/admin/kol/status"><input type="hidden" '
-                              f'name="id" value="{k["id"]}"><input type="hidden" name="status" value="rejected">'
-                              '<button>Từ chối</button></form>')
-                elif k['status'] in ('active', 'paused'):
-                    total_due += max(s['balance'], 0)
-                    nxt = 'paused' if k['status'] == 'active' else 'active'
-                    label = 'Tạm ngưng mã' if nxt == 'paused' else 'Mở lại mã'
-                    link = f'{c.public_base}/vi/kol/tai-khoan/#t={k["token"]}'
-                    action = (f'<form method="post" action="{PREFIX}/admin/kol/payout"><input type="hidden" '
-                              f'name="id" value="{k["id"]}">Đã chuyển <input name="amount" size="9" '
-                              f'value="{max(s["balance"], 0)}"> đ, ghi chú <input name="note" size="12"> '
-                              '<button>Ghi nhận đã trả</button></form>'
-                              f'<form method="post" action="{PREFIX}/admin/kol/bank"><input type="hidden" '
-                              f'name="id" value="{k["id"]}">TK nhận <input name="bank" size="22" '
-                              f'value="{esc(k["bank"] or "")}"> <button>Lưu</button></form>'
-                              f'<form method="post" action="{PREFIX}/admin/kol/status"><input type="hidden" '
-                              f'name="id" value="{k["id"]}"><input type="hidden" name="status" value="{nxt}">'
-                              f'<button>{label}</button></form>'
-                              f'<details><summary>Link theo dõi của KOL</summary><input readonly size="50" '
-                              f'value="{esc(link)}"><form method="post" action="{PREFIX}/admin/kol/link">'
-                              f'<input type="hidden" name="id" value="{k["id"]}"><button>Đổi link mới '
-                              '(link cũ hết hiệu lực)</button></form></details>')
-                else:
-                    action = ''
-                rows.append(
-                    f'<tr class="{esc(k["status"])}"><td><b>{esc(k["code"] or "chưa có mã")}</b><br>'
-                    f'<small>{esc(k["status"])} · {esc(k["source"])}<br>{esc(k["created_at"][:10])}</small></td>'
-                    f'<td>{esc(k["name"])}<br>{esc(k["phone"])}<br><small>{esc(k["email"] or "")}</small></td>'
-                    f'<td><small>{esc(k["channel"] or "")}<br>{esc(k["note"] or "")}</small></td>'
-                    f'<td>{s["units_year"]} bộ ({s["year"]})</td>'
-                    f'<td>Chờ hết hạn đổi trả: {money(s["waiting"])}<br>Đủ điều kiện: {money(s["eligible"])}'
-                    f'<br>Đã trả: {money(s["paid_out"])}<br><b>Còn phải trả: {money(s["balance"])}</b></td>'
-                    f'<td>{action}</td></tr>')
-        flash_html = f'<p class="flash">{esc(flash)}</p>' if flash else ''
-        return ('<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex">'
-                '<title>KOL PG Auto Health</title><style>body{font:14px system-ui;margin:20px}'
-                'table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6px;'
-                'vertical-align:top;text-align:left}tr.pending{background:#fff8e1}tr.paused,tr.rejected'
-                '{color:#888}form{margin:0 0 6px}.flash{background:#ffecec;padding:8px}</style>'
-                f'<p><a href="{PREFIX}/admin">← Đơn hàng</a></p><h1>KOL và hoa hồng</h1>{flash_html}'
-                f'<p>Người mua giảm {c.kol_discount_bps / 100:g}% tiền hàng. Hoa hồng {c.kol_rate_bps / 100:g}% '
-                f'cho bộ thứ 1 đến {c.kol_tier_unit - 1} trong năm, {c.kol_rate2_bps / 100:g}% từ bộ thứ '
-                f'{c.kol_tier_unit}, tính trên tiền hàng sau giảm (số lượng × đơn giá − giảm giá), không gồm phí giao. Đủ điều kiện '
-                f'sau {c.kol_hold_days} ngày kể từ khi đơn chuyển sang "done". Đơn "cancelled" hoặc "returned" '
-                'không tính. Trả hoa hồng ngày 22 hằng tháng.</p>'
-                f'<p><b>Tổng còn phải trả: {money(total_due)}</b></p>'
-                '<table><tr><th>Mã</th><th>KOL</th><th>Kênh</th><th>Đã bán</th><th>Hoa hồng</th>'
-                '<th>Thao tác</th></tr>' + ''.join(rows) + '</table>'
-                f'<h2>Thêm KOL</h2><form method="post" action="{PREFIX}/admin/kol/add">'
-                'Họ tên <input name="name" required> SĐT <input name="phone" required> Email <input name="email"> '
-                'Kênh <input name="channel"> Mã (để trống để tự tạo) <input name="code" size="10"> '
-                'TK nhận <input name="bank"> <button>Thêm</button></form>')
 
 
 def parse_body(content_type, raw):
@@ -1170,10 +1153,10 @@ def make_handler(app):
                 if not app.admin_ok(self.headers.get('Authorization')):
                     return self.send(401, 'Unauthorized', 'text/plain; charset=utf-8',
                                      {'WWW-Authenticate': 'Basic realm="pgah-shop"'})
-                return self.send(200, app.admin_kol_page(clean(self.query().get('msg'), 200)),
+                return self.send(200, app.admin_kol_page(self.query()),
                                  'text/html; charset=utf-8')
             if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/ship', f'{PREFIX}/admin/bank',
-                        f'{PREFIX}/admin/telegram') \
+                        f'{PREFIX}/admin/telegram', f'{PREFIX}/admin/sales', f'{PREFIX}/admin/sales.xlsx') \
                     or path.startswith(f'{PREFIX}/admin/label/'):
                 if not app.admin_ok(self.headers.get('Authorization')):
                     return self.send(401, 'Unauthorized', 'text/plain; charset=utf-8',
@@ -1183,6 +1166,12 @@ def make_handler(app):
                     if pdf is None:
                         return self.send(502, error, 'text/plain; charset=utf-8')
                     return self.send(200, pdf, 'application/pdf')
+                if path.endswith('/sales'):
+                    return self.send(200, app.admin_sales_page(self.query()), 'text/html; charset=utf-8')
+                if path.endswith('/sales.xlsx'):
+                    name, data = app.sales_xlsx(self.query())
+                    return self.send(200, data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                                     {'Content-Disposition': f'attachment; filename="{name}"'})
                 if path.endswith('/telegram'):
                     return self.send(200, app.admin_telegram_page(clean(self.query().get('msg'), 300)),
                                      'text/html; charset=utf-8')
@@ -1212,13 +1201,14 @@ def make_handler(app):
                     return self.send(400, {'error': 'invalid_json'})
                 status, payload = app.create_order(data, self.client_ip())
                 return self.send(status, payload)
-            if path == f'{PREFIX}/kol/register':
+            if path in (f'{PREFIX}/kol/register', f'{PREFIX}/kol/link'):
                 try:
                     data = json.loads(raw.decode() or '{}')
                     assert isinstance(data, dict)
                 except Exception:
                     return self.send(400, {'error': 'invalid_json'})
-                status, payload = app.kol_register(data, self.client_ip())
+                handle = app.kol_register if path.endswith('/register') else app.kol_send_link
+                status, payload = handle(data, self.client_ip())
                 return self.send(status, payload)
             if path == f'{PREFIX}/momo/ipn':
                 try:
@@ -1250,8 +1240,13 @@ def make_handler(app):
                 form = {k: v[0] for k, v in lists.items()}
             if path.startswith(f'{PREFIX}/admin/kol/'):
                 error = app.admin_kol_action(path.rsplit('/', 1)[1], form)
-                target = f'{PREFIX}/admin/kol' + (f'?msg={quote(error)}' if error else '')
-                return self.send(303, None, extra={'Location': target})
+                action = path.rsplit('/', 1)[1]
+                target = {'msg': error or pgah_kol.DONE.get(action, 'Đã lưu.')}
+                if form.get('id', '').isdigit():
+                    target['open'] = form['id']
+                elif error and action == 'add':
+                    target['new'] = '1'
+                return self.send(303, None, extra={'Location': f'{PREFIX}/admin/kol?' + urlencode(target)})
             if path == f'{PREFIX}/admin/telegram/test':
                 return self.send(303, None, extra={'Location': f'{PREFIX}/admin/telegram?msg={quote(app.telegram_test())}'})
             if path.startswith(f'{PREFIX}/admin/bank/'):

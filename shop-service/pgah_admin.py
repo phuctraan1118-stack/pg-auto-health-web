@@ -462,7 +462,8 @@ class AdminMixin:
                 f'<title>{html.escape(title)}</title><style>{CSS}</style></head><body><div class="app"><nav>'
                 '<div class="brand">PG Auto <span>Health</span></div>'
                 f'<a{on("orders")} href="{ADMIN}">Đơn hàng{badge(orders_waiting)}</a>'
-                f'<a href="{ADMIN}/kol">KOL và hoa hồng{badge(kol)}</a>'
+                f'<a{on("kol")} href="{ADMIN}/kol">KOL và hoa hồng{badge(kol)}</a>'
+                f'<a{on("sales")} href="{ADMIN}/sales">Doanh thu</a><span class="group">Cài đặt</span>'
                 f'<a{on("bank")} href="{ADMIN}/bank">Nhận tiền</a>'
                 f'<a{on("telegram")} href="{ADMIN}/telegram">Telegram</a></nav>'
                 f'<main>{main}</main></div><script>{JS}</script></body></html>')
@@ -710,7 +711,7 @@ h1{margin:0;font-size:28px;line-height:1.2;letter-spacing:-.02em}h2{margin:0;fon
 .app{display:flex;min-height:100vh}nav{flex:0 0 212px;background:#07131d;padding:22px 14px;display:flex;flex-direction:column;gap:4px}
 .brand{color:#fff;font-weight:700;font-size:18px;padding:0 10px 14px}.brand span{color:#35e0b0}
 nav a{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:44px;padding:0 12px;border-radius:10px;color:#dbe6ec;text-decoration:none;font-weight:500}
-nav a.on{background:#35e0b0;color:#04221a}main{flex:1;padding:26px clamp(16px,3vw,36px) 40px;display:flex;flex-direction:column;gap:18px}
+.m{display:none}.group{padding:16px 12px 2px;font-size:13px;color:#93a7b3}nav a.on{background:#35e0b0;color:#04221a}main{flex:1;padding:26px clamp(16px,3vw,36px) 40px;display:flex;flex-direction:column;gap:18px}
 header{display:flex;flex-wrap:wrap;gap:14px;justify-content:space-between;align-items:end}header p{margin-top:4px;color:#52616b}
 label{font-size:13px;color:#52616b}.find{flex:0 1 270px;display:grid;gap:4px}
 input,select,button{font:inherit}input:not([type=checkbox]):not([type=hidden]),select{width:100%;height:44px;border:1px solid #8b9aa3;border-radius:10px;padding:0 12px;font-size:16px;background:#fff;color:#0d1b24}
@@ -737,8 +738,12 @@ details form{display:grid;gap:6px;padding-top:8px}summary{cursor:pointer;min-hei
 .card .soft{justify-self:start}.card .main{margin-top:8px}.qr{display:flex;flex-wrap:wrap;gap:16px;align-items:center}.qr dl{flex:1 1 240px}.qr img{border:1px solid #dfe5e8;border-radius:12px;object-fit:contain;background:#fff}
 .check{display:flex;gap:10px;align-items:center;min-height:44px;font-size:15px;color:#0d1b24}.log{list-style:none;margin:0;padding:0;display:grid;gap:12px}
 .card p{margin:0}.card code{overflow-wrap:anywhere;background:#eef2f4;border-radius:6px;padding:2px 6px}
+.wide{max-width:860px}.links{display:grid;gap:6px;padding:8px 0}aside form{display:grid;gap:6px}aside form .soft{justify-self:start}aside .log{padding-top:8px}
+.filter{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:end}.filter form{display:grid;grid-template-columns:1fr 1fr auto;gap:4px 8px}
+.sum td:last-child{text-align:right;font-size:17px;font-variant-numeric:tabular-nums;white-space:nowrap}.sum td{padding:12px 10px}
+.bars{display:grid;gap:8px}.bars div{display:grid;grid-template-columns:62px 1fr 56px;gap:12px;align-items:center}.bars i{background:#f3f5f6;border-radius:6px;height:22px;overflow:hidden}.bars b{display:block;height:100%;background:#0b6b50}.bars span:last-child{text-align:right;font-weight:600}.bars span:first-child{color:#52616b}
 .more a{display:inline-block;padding:8px 10px 8px 0}.more a[aria-current]{font-weight:700}.conn p{margin:6px 0;color:#52616b}
-@media(max-width:760px){.app{display:block}nav{flex-direction:row;flex-wrap:wrap;padding:12px}.brand{width:100%;padding-bottom:6px}aside{order:-1}
+@media(max-width:760px){.app{display:block}nav{flex-direction:row;flex-wrap:wrap;padding:12px}.group{display:none}.m{display:block}.brand{width:100%;padding-bottom:6px}aside{order:-1}
 .list table,.list tbody{display:block}.list thead{display:none}.list tr{display:grid;gap:8px;padding:14px;border-bottom:1px solid #dfe5e8}.list td{border:0;padding:0;width:auto}tr.on{background:#eefaf6}}
 """
 

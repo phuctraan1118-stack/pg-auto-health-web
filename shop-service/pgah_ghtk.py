@@ -5,7 +5,9 @@ the environment (GHTK_TOKEN) and is never logged or shown.
 """
 import json
 import logging
+import re
 import urllib.error
+import unicodedata
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
@@ -56,6 +58,34 @@ def to_int(value, default=None):
         return int(float(value))
     except (TypeError, ValueError, OverflowError):
         return default
+
+
+WARD_TYPE_RE = re.compile(r'(phường|xã|thị trấn|đặc khu)\b', re.I)
+WARD_SHORT_RE = re.compile(r'(p|x|tt)(?:\.\s*|\s+)(?=\S)', re.I)
+WARD_FULL = {'p': 'Phường', 'x': 'Xã', 'tt': 'Thị trấn'}
+
+
+def clean_order(order):
+    """Copy of the order as it is sent to GHTK: tidy commas and spaces, Vietnamese phone starting with 0."""
+    o = dict(order)
+    for k in ('address', 'ward', 'province'):
+        text = re.sub(r'\s+', ' ', unicodedata.normalize('NFC', o[k] or ''))
+        o[k] = re.sub(r'\s*,(?:\s*,)*\s*', ', ', text).strip(' ,')
+    digits = re.sub(r'\D', '', o['phone'] or '')
+    m = re.fullmatch(r'840?([1-9]\d{8,9})', digits)
+    if m:
+        o['phone'] = '0' + m[1]
+    return o
+
+
+def ward_guesses(ward):
+    """Full names to try for a ward typed without its type ("Phú Mỹ", "P. Phú Mỹ")."""
+    if not ward or WARD_TYPE_RE.match(ward):
+        return []
+    m = WARD_SHORT_RE.match(ward)
+    if m:
+        return [f'{WARD_FULL[m[1].lower()]} {ward[m.end():]}']
+    return [f'{t} {ward}' for t in ('Phường', 'Xã', 'Đặc khu')]
 
 
 class Ghtk:
@@ -114,6 +144,28 @@ class Ghtk:
         if amount is None:
             raise GhtkUnknown('no fee')
         return amount
+
+    def resolve(self, order, weight_g, value):
+        """(ward name GHTK delivers to, fee). GHTK's API refuses a ward without its type, so when the
+        typed name is refused try the full names, and accept only an unambiguous match."""
+        try:
+            return order['ward'], self.fee(order, weight_g, value)
+        except GhtkError as exc:
+            if exc.code != 'NO_DELIVERY':
+                raise
+        found = []
+        for ward in ward_guesses(order['ward']):
+            try:
+                found.append((ward, self.fee({**order, 'ward': ward}, weight_g, value)))
+            except GhtkError as exc:
+                if exc.code != 'NO_DELIVERY':
+                    raise
+        if len(found) == 1:
+            return found[0]
+        if found:
+            raise GhtkError('GHTK có ' + ' và '.join(w for w, _ in found)
+                            + '. Hỏi khách rồi ghi đúng ở "Sửa người nhận".', 'NO_DELIVERY')
+        raise GhtkError('GHTK chưa giao đến địa chỉ này. Xem lại Phường/Xã ở "Sửa người nhận".', 'NO_DELIVERY')
 
     def create(self, partner_id, order, weight_g, value, product_name):
         """Create the shipment. The shop pays shipping and nothing is collected from the buyer."""

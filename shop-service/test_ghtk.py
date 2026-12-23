@@ -22,7 +22,8 @@ class FakeGhtk(BaseHTTPRequestHandler):
         if self.headers.get('Token') != 'tok': return self.out(b'', 403)
         if path.endswith('/fee'):
             s.fees.append(urllib.parse.parse_qs(query))
-            return self.out({'success': True, 'fee': {'fee': 35000, 'delivery': s.delivery}})
+            ward = s.fees[-1].get('ward', [''])[0]
+            return self.out({'success': True, 'fee': {'fee': 35000, 'delivery': s.delivery and (s.wards is None or ward in s.wards)}})
         if '/label/' in path: return self.out(b'%PDF-1.4 x', ctype='application/pdf')
         label = path.rsplit('/', 1)[1]
         if label in s.tracking: return self.out({'success': True, 'order': s.tracking[label]})
@@ -45,7 +46,7 @@ class FakeGhtk(BaseHTTPRequestHandler):
 class GhtkTests(unittest.TestCase):
     def setUp(self):
         self.fake = ThreadingHTTPServer(('127.0.0.1', 0), FakeGhtk)
-        self.fake.__dict__.update(fees=[], posts=[], orders={}, tracking={}, cancelled=[], mode='ok', delivery=True, can_cancel=True)
+        self.fake.__dict__.update(fees=[], posts=[], orders={}, tracking={}, cancelled=[], mode='ok', delivery=True, wards=None, can_cancel=True)
         threading.Thread(target=self.fake.serve_forever, daemon=True).start()
         self.tmp = tempfile.TemporaryDirectory()
         self.env = patch.dict(os.environ, {
@@ -136,6 +137,27 @@ class GhtkTests(unittest.TestCase):
     def test_no_delivery_area_has_no_confirm_button(self):
         c = self.order(); self.fake.delivery = False; page = self.app.admin_orders_page({'open': c})
         self.assertIn('chưa giao đến', page); self.assertNotIn('Xác nhận tạo vận đơn', page)
+    def test_ward_without_type_is_completed(self):
+        self.fake.wards = {'Phường Phú Mỹ'}
+        kw = dict(phone='+84912345678', address='Cảng A, đường B,', province='TP. Hồ Chí Minh')
+        for ward in ('Phú Mỹ', 'P. Phú Mỹ', 'p Phú Mỹ', 'Phú Mỹ,'):
+            c = self.order(ward=ward, **kw); page = self.app.admin_orders_page({'open': c})
+            self.assertIn('0912345678, Cảng A, đường B, Phường Phú Mỹ, TP. Hồ Chí Minh', page); self.assertIn('Xác nhận tạo vận đơn', page)
+            self.assertIn('Gửi GHTK: 0912345678', self.app.admin_ship_review([c]))
+            self.assertTrue(self.app.ship_create(c)[0]); o = self.fake.posts[-1]['order']
+            self.assertEqual((o['ward'], o['tel'], o['address']), ('Phường Phú Mỹ', '0912345678', 'Cảng A, đường B'))
+            self.assertEqual(self.row(c)['ward'], ward)                                 # what the buyer typed is kept
+    def test_ward_ambiguous_or_wrong_is_not_guessed(self):
+        self.fake.wards = {'Phường Phú Mỹ', 'Xã Phú Mỹ'}; c = self.order(ward='Phú Mỹ'); page = self.app.admin_orders_page({'open': c})
+        self.assertIn('Phường Phú Mỹ và Xã Phú Mỹ', page); self.assertNotIn('Xác nhận tạo vận đơn', page)
+        self.assertFalse(self.app.ship_create(c)[0]); c = self.order(ward='Xã Khác'); n = len(self.fake.fees)
+        self.assertIn('Xem lại Phường/Xã', self.app.ship_create(c)[1]); self.assertEqual(len(self.fake.fees), n + 1)
+        self.assertEqual(self.fake.posts, [])
+    def test_good_address_is_left_alone(self):
+        c = self.order(); self.assertNotIn('Đã tự sửa', self.app.admin_orders_page({'open': c})); self.assertEqual(len(self.fake.fees), 1)
+        for a, b in (('+84 912 345 678', '0912345678'), ('840912345678', '0912345678'), ('0845646648', '0845646648'), ('02723888999', '02723888999')):
+            self.assertEqual(pgah_ghtk.clean_order(dict(phone=a, address='', ward=None, province=''))['phone'], b)
+        self.assertEqual(pgah_ghtk.ward_guesses('Xuân Lộc')[0], 'Phường Xuân Lộc')
     def test_pages_without_token(self):
         c = self.order(); self.app.cfg.ghtk_token = ''; page = self.app.admin_orders_page({'open': c})
         self.assertIn('Chưa nối GHTK', page); self.assertNotIn('Xác nhận tạo', page); self.assertIn('Khách &lt;b&gt;', page)

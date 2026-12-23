@@ -1,4 +1,7 @@
-"""Admin page of the Zalo assistant, in the look of the shop admin. Works without JavaScript."""
+"""Admin page of the Zalo assistant. Works without JavaScript.
+
+pgah_ui.py and pgah_icons.py are copies of the shop admin's files, so that the two services install separately.
+"""
 import html
 import sys
 import time
@@ -6,6 +9,8 @@ from datetime import datetime, timedelta, timezone
 
 import zalo_ai
 import zalo_trial
+from pgah_icons import icon
+from pgah_ui import CSS, LOGO
 
 VN = timezone(timedelta(hours=7))
 ADMIN, SHOP = '/api/zalo/admin', '/api/shop/admin'
@@ -42,9 +47,9 @@ def status(app):
                             for n, ok, good, wrong in rows) + '</dl>'
 
 
-def settings(app):
+def controls(app):
     usd, replies = app.spent()
-    modes = ''.join(f'<label class="pick"><input type="radio" name="mode" value="{k}"{" checked" if app.mode == k else ""}>'
+    modes = ''.join(f'<label class="choice"><input type="radio" name="mode" value="{k}"{" checked" if app.mode == k else ""}>'
                     f'<span><b>{n}</b><small>{d}</small></span></label>' for k, (n, d) in MODES.items())
     models = ''.join(f'<option value="{k}"{" selected" if app.model == k else ""}>{n}</option>' for k, (n, _) in zalo_ai.MODELS.items())
     return (f'<section class="card"><h2>Bot</h2>{post("mode", "Lưu", modes)}</section>'
@@ -64,9 +69,9 @@ def chats(app, opened):
         return '<section class="card"><h2>Hội thoại</h2><p>Chưa có tin nào. Khách nhắn vào OA thì hội thoại hiện ở đây.</p></section>'
     items = []
     for r in rows:
-        tag = ('<i class="tag warn">Cần trả lời</i>' if r['waiting'] else '<i class="tag">Shop đang trả lời</i>' if r['paused_until'] > now else '')
-        tag += '<i class="tag">Dùng thử</i>' if r['tester'] else ''
-        items.append(f'<li{" class=on" if r["id"] == opened else ""}><a href="{ADMIN}?u={e(r["id"])}#chat"><b>Khách {e(r["id"][-4:])}</b> {tag}'
+        tag = ('<span class="tag wait">Cần trả lời</span>' if r['waiting'] else '<span class="tag go">Shop đang trả lời</span>' if r['paused_until'] > now else '')
+        tag += '<span class="tag">Dùng thử</span>' if r['tester'] else ''
+        items.append(f'<li{" class=on" if r["id"] == opened else ""}><a href="{ADMIN}?u={e(r["id"])}#chat"><span class="line"><b>Khách {e(r["id"][-4:])}</b>{tag}</span>'
                      f'<small>{when(r["last_at"])} · {e((r["last"] or "")[:90])}</small></a></li>')
     return f'<section class="card"><h2>Hội thoại</h2><ul class="people">{"".join(items)}</ul></section>'
 
@@ -104,19 +109,34 @@ def answers(app, edit):
             f'Đừng ghi mật khẩu hay thông tin của khách vào đây.</p><ul class="mau">{items}</ul>{form}</section>')
 
 
-def page(app, query, trial=False):
-    msg = f'<div class="msg" role="status">{e(query["msg"][:300])}</div>' if query.get('msg') else ''
-    opened = query.get('u', '')
-    body = zalo_trial.page(app, sys.modules[__name__]) if trial else (
-        f'<div class="col wide">{chat(app, opened)}{chats(app, opened)}{answers(app, query.get("edit"))}</div><div class="col">{settings(app)}</div>')
+def shell(app, title, main):
+    """Menu around the page, the same as _shell in the shop's pgah_admin.py."""
+    base = e(app.cfg.public_base)
+    settings = (f'<a href="{SHOP}/bank">{icon("bank")}Nhận tiền</a><a href="{SHOP}/telegram">{icon("telegram")}Telegram</a>')
+    leave = f'<form class="{{}}" method="post" action="{SHOP}/logout"><button>{icon("out")}Đăng xuất</button></form>'
     return ('<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="robots" content="noindex">'
-            '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Bot Zalo</title>'
-            f'<style>{CSS}</style></head><body><div class="app"><nav><div class="brand">PG Auto <span>Health</span></div>'
-            f'<a href="{SHOP}">Đơn hàng</a><a href="{SHOP}/kol">KOL và hoa hồng</a><a href="{SHOP}/sales">Doanh thu</a>'
-            f'<a class="on" href="{ADMIN}">Bot Zalo</a><span class="group">Cài đặt</span><a href="{SHOP}/bank">Nhận tiền</a>'
-            f'<a href="{SHOP}/telegram">Telegram</a></nav><main><header><h1>{"Thử bot" if trial else "Bot Zalo"}</h1><p>Số điện thoại và email của khách được che trước khi lưu. '
-            f'Hội thoại tự xóa sau 90 ngày.</p></header><div class="acts"><a class="btn soft" href="{ADMIN}{"" if trial else "/thu"}">{"Về trang bot" if trial else "Thử bot"}</a></div>{msg}'
-            f'<div class="split">{body}</div></main></div></body></html>')
+            '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
+            f'<link rel="icon" href="{base}{LOGO}"><title>{e(title)}</title><style>{CSS}{MORE_CSS}</style></head><body><div class="app"><nav>'
+            f'<div class="brand"><img src="{base}{LOGO}" width="34" height="34" alt=""><div>PG Auto Health<small>Quản trị shop</small></div></div>'
+            f'<div class="prime"><a href="{SHOP}">{icon("orders")}Đơn hàng</a><a href="{SHOP}/kol">{icon("kol")}KOL</a>'
+            f'<a href="{SHOP}/sales">{icon("sales")}Doanh thu</a><a class="on" aria-current="page" href="{ADMIN}">{icon("zalo")}Bot Zalo</a></div>'
+            f'<span class="group desk">Cài đặt</span><div class="desk">{settings}</div>{leave.format("out desk")}'
+            f'<details class="mob"><summary aria-label="Cài đặt và đăng xuất">{icon("menu", 22)}</summary><div>{settings}{leave.format("out")}</div></details></nav>'
+            f'<main>{main}</main></div></body></html>')
+
+
+def page(app, query, trial=False):
+    opened = query.get('u', '')
+    if trial:
+        title, note, body = 'Thử bot', 'Hỏi bot như một khách mà không gửi gì qua Zalo.', zalo_trial.page(app, sys.modules[__name__])
+    else:
+        title, note = 'Bot Zalo', 'Số điện thoại và email của khách được che trước khi lưu. Hội thoại tự xóa sau 90 ngày.'
+        body = (f'<div class="zalo"><div class="col">{chat(app, opened)}{chats(app, opened)}{answers(app, query.get("edit"))}</div>'
+                f'<div class="col">{controls(app)}</div></div>')
+    tabs = ''.join(f'<a{" class=on aria-current=page" if on else ""} href="{ADMIN}{path}">{name}</a>'
+                   for name, path, on in (('Hội thoại và cài đặt', '', not trial), ('Thử bot', '/thu', trial)))
+    msg = f'<div class="msg" role="status">{e(query["msg"][:300])}</div>' if query.get('msg') else ''
+    return shell(app, title, f'<header><div><h1>{title}</h1><p>{note}</p></div></header><div class="tabs">{tabs}</div>{msg}{body}')
 
 
 def action(app, name, form):
@@ -183,29 +203,20 @@ def change(app, name, form):
     return {**back, 'msg': 'Đã lưu.'}
 
 
-CSS = """
-*{box-sizing:border-box;min-width:0}body{margin:0;background:#f3f5f6;color:#0d1b24;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-a{color:#0b6b50;text-underline-offset:3px}small{display:block;font-size:13px;color:#52616b}.ok{color:#0b6b50}.bad{color:#a3370b}
-h1{margin:0;font-size:28px;line-height:1.2;letter-spacing:-.02em}h2{margin:0;font-size:19px}p{margin:0}header p{margin-top:4px;color:#52616b}
-.app{display:flex;min-height:100vh}nav{flex:0 0 212px;background:#07131d;padding:22px 14px;display:flex;flex-direction:column;gap:4px}
-.brand{color:#fff;font-weight:700;font-size:18px;padding:0 10px 14px}.brand span{color:#35e0b0}.group{padding:16px 12px 2px;font-size:13px;color:#93a7b3}
-nav a{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:10px;color:#dbe6ec;text-decoration:none;font-weight:500}nav a.on{background:#35e0b0;color:#04221a}
-main{flex:1;padding:26px clamp(16px,3vw,36px) 40px;display:flex;flex-direction:column;gap:18px}
-.split{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}.col{flex:1 1 300px;display:grid;gap:18px}.col.wide{flex:999 1 500px}
-.card{background:#fff;border:1px solid #dfe5e8;border-radius:14px;padding:18px;display:grid;gap:12px}form{display:grid;gap:10px}
-label{font-size:13px;color:#52616b}input:not([type=radio]):not([type=hidden]),select,textarea{display:block;width:100%;margin-top:4px;min-height:44px;border:1px solid #8b9aa3;border-radius:10px;padding:9px 12px;font-family:inherit;font-size:16px;background:#fff;color:#0d1b24}
-.pick{display:flex;gap:10px;align-items:flex-start;padding:6px 0;font-size:15px;color:#0d1b24}.pick input{width:20px;height:20px;margin:2px 0 0;accent-color:#0b6b50;flex:none}
-:focus-visible{outline:3px solid #1c9bd8;outline-offset:2px}
-button,.btn{font:inherit;display:inline-flex;align-items:center;justify-content:center;justify-self:start;min-height:44px;padding:0 16px;border:0;border-radius:10px;background:#0b6b50;color:#fff;font-weight:600;text-decoration:none;cursor:pointer}
-.soft{background:#e3eaed;color:#0d1b24}.acts{display:flex;flex-wrap:wrap;gap:8px}.big{font-size:24px}
-.msg{background:#dcf8ee;color:#084c39;border-radius:12px;padding:12px 16px;font-weight:500}.msg.note{background:#fff1d6;color:#5c3b00}
-dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:8px 16px;font-size:14px}dt{color:#52616b}dd{margin:0;overflow-wrap:anywhere}
-ul{list-style:none;margin:0;padding:0}.people li{border-top:1px solid #e9edef}.people a{display:block;padding:10px 8px;color:inherit;text-decoration:none}.people .on{background:#eefaf6}.people small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tag{font-style:normal;font-size:12px;border-radius:99px;padding:2px 9px;background:#e3eaed;margin-left:4px}.tag.warn{background:#fff1d6;color:#5c3b00}
-.talk{display:grid;gap:10px;max-height:60vh;overflow:auto}.talk li{max-width:85%}.talk p{white-space:pre-wrap;overflow-wrap:anywhere;border-radius:12px;padding:9px 13px;background:#f3f5f6}
-.talk .bot,.talk .shop{justify-self:end}.talk .bot p{background:#dcf8ee}.talk .shop p{background:#e2effa}
-.mau{display:grid;gap:14px}.mau li{border-left:3px solid #35e0b0;padding-left:12px;display:grid;gap:6px}.mau p{white-space:pre-wrap}
-.pair{display:flex;flex-wrap:wrap;gap:10px}.pair>div{flex:1 1 260px;background:#f3f5f6;border-radius:12px;padding:10px 13px}
-.scroll{overflow-x:auto}table{border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:7px 18px 7px 0;border-top:1px solid #e9edef}thead th{border:0;color:#52616b;font-weight:500}
-@media(max-width:760px){.app{display:block}nav{flex-direction:row;flex-wrap:wrap;padding:12px}.group{display:none}.brand{width:100%;padding-bottom:6px}}
+# What the shop admin does not have: the chat, the mode choices and the comparison of the two models
+MORE_CSS = """
+.zalo{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;align-items:start}.col{display:grid;gap:18px}dd{text-align:left}
+textarea{display:block;width:100%;min-height:88px;border:1px solid var(--field);border-radius:var(--r);padding:8px 11px;font:inherit;background:#fff;color:var(--ink);resize:vertical}
+label input:not([type=radio]),label select,label textarea{margin-top:5px;font-weight:400}.card form{gap:10px}.card button{justify-self:start}
+input[type=radio]:not([type=checkbox]):not([type=hidden]){flex:none;width:17px;height:17px;margin:2px 0 0;padding:0;accent-color:var(--acc)}
+.choice{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font-size:14px;cursor:pointer}.choice:has(:checked){border-color:var(--acc);background:var(--soft)}.big{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums}
+.people,.talk,.mau{list-style:none;margin:0;padding:0}.people li{border-top:1px solid var(--line2)}.people a{display:block;margin:0 -20px;padding:11px 20px;color:inherit;text-decoration:none}.people a:hover{background:#fafbfb}.people .on a{background:#f0f7f4}.people small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.line{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:2px}
+.talk{display:grid;gap:12px;max-height:60vh;overflow:auto}.talk li{max-width:80%;justify-self:start}.talk p{margin-top:3px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:12px;padding:9px 13px;background:var(--fill)}
+.talk .bot,.talk .shop{justify-self:end}.talk .bot small,.talk .shop small{text-align:right}.talk .bot p{background:var(--soft)}.talk .shop p{background:var(--info)}
+.mau{display:grid}.mau>li{border-top:1px solid var(--line2);padding:14px 0;display:grid;gap:6px}.mau p{white-space:pre-wrap}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px;margin-top:4px}.pair>div{background:var(--bg);border-radius:10px;padding:11px 13px;display:grid;gap:5px;align-content:start}
+.scroll{overflow-x:auto}.scroll tbody tr:last-child th{border:0}.scroll table{width:auto}.scroll th,.scroll td{white-space:nowrap}.scroll tbody th{background:none;font-size:14px;color:var(--ink)}
+@media(max-width:1180px){.zalo{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:1000px){textarea{font-size:16px}.talk li{max-width:90%}.people a{margin:0 -20px}}
 """

@@ -143,7 +143,7 @@ def page(app, admin):
     lines = ''.join(f'<li class="{r}"><small>{"Anh hỏi" if r == "khach" else "Bot"}</small><p>{e(t)}</p></li>' for r, t in app.history(TRIAL))
     chat = f'<ul class="talk">{lines}</ul>' if lines else ''
     clear = admin.post('trial-clear', 'Bắt đầu lại', '', 'soft') if lines else ''
-    return ('<div class="col wide"><section class="card" id="hoi"><h2>Hỏi thử bot</h2><p>Anh nhắn như một khách. Không gửi gì qua Zalo, không báo Telegram, '
+    return ('<div class="col"><section class="card" id="hoi"><h2>Hỏi thử bot</h2><p>Anh nhắn như một khách. Không gửi gì qua Zalo, không báo Telegram, '
             f'nhưng có tính chi phí AI.</p>{chat}'
             + admin.post('ask', 'Gửi', '<label>Câu hỏi<textarea name="text" rows="3" maxlength="2000" required></textarea></label>') + clear + '</section>'
             '<section class="card" id="cau-mau"><h2>Bộ câu hỏi mẫu</h2><p>Chạy cùng một bộ câu hỏi trên cả hai mô hình AI để anh so câu trả lời và chi phí. '

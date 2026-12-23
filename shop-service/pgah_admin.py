@@ -16,6 +16,8 @@ from urllib.parse import quote, urlencode
 
 import pgah_email
 import pgah_ghtk
+from pgah_icons import icon
+from pgah_ui import CSS, LOGO
 from pgah_ghtk import GhtkError, GhtkUnknown
 
 VN = timezone(timedelta(hours=7))
@@ -474,17 +476,20 @@ class AdminMixin:
             kol = db.execute("SELECT COUNT(*) FROM kols WHERE status='pending'").fetchone()[0]
         badge = lambda n: f'<b>{n}</b>' if n else ''
         on = lambda name: ' class="on"' if name == active else ''
+        base = html.escape(self.cfg.public_base)
+        settings = (f'<a{on("bank")} href="{ADMIN}/bank">{icon("bank")}Nhận tiền</a>'
+                    f'<a{on("telegram")} href="{ADMIN}/telegram">{icon("telegram")}Telegram</a>')
+        leave = f'<form class="{{}}" method="post" action="{ADMIN}/logout"><button>{icon("out")}Đăng xuất</button></form>'
         return ('<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="robots" content="noindex">'
-                '<meta name="viewport" content="width=device-width,initial-scale=1">'
-                f'<title>{html.escape(title)}</title><style>{CSS}</style></head><body><div class="app"><nav>'
-                '<div class="brand">PG Auto <span>Health</span></div>'
-                f'<a{on("orders")} href="{ADMIN}">Đơn hàng{badge(orders_waiting)}</a>'
-                f'<a{on("kol")} href="{ADMIN}/kol">KOL và hoa hồng{badge(kol)}</a>'
-                f'<a{on("sales")} href="{ADMIN}/sales">Doanh thu</a>'
-                f'<a href="{PREFIX.replace("shop", "zalo")}/admin">Bot Zalo</a><span class="group">Cài đặt</span>'
-                f'<a{on("bank")} href="{ADMIN}/bank">Nhận tiền</a>'
-                f'<a{on("telegram")} href="{ADMIN}/telegram">Telegram</a>'
-                f'<form class="out" method="post" action="{ADMIN}/logout"><button>Đăng xuất</button></form></nav>'
+                '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
+                f'<link rel="icon" href="{base}{LOGO}"><title>{html.escape(title)}</title><style>{CSS}</style></head><body><div class="app"><nav>'
+                f'<div class="brand"><img src="{base}{LOGO}" width="34" height="34" alt=""><div>PG Auto Health<small>Quản trị shop</small></div></div>'
+                f'<div class="prime"><a{on("orders")} href="{ADMIN}">{icon("orders")}Đơn hàng{badge(orders_waiting)}</a>'
+                f'<a{on("kol")} href="{ADMIN}/kol">{icon("kol")}KOL{badge(kol)}</a>'
+                f'<a{on("sales")} href="{ADMIN}/sales">{icon("sales")}Doanh thu</a>'
+                f'<a href="{PREFIX.replace("shop", "zalo")}/admin">{icon("zalo")}Bot Zalo</a></div>'
+                f'<span class="group desk">Cài đặt</span><div class="desk">{settings}</div>{leave.format("out desk")}'
+                f'<details class="mob"><summary aria-label="Cài đặt và đăng xuất">{icon("menu", 22)}</summary><div>{settings}{leave.format("out")}</div></details></nav>'
                 f'<main>{main}</main></div><script>{JS}</script></body></html>')
 
     def admin_orders_page(self, query):
@@ -509,11 +514,11 @@ class AdminMixin:
         e = html.escape
         head = f'Có {need} đơn cần gửi' if need else 'Không còn đơn nào cần gửi'
         out = [f'<header><div><h1>{head}</h1><p>{self._subtitle()}</p></div>'
-               f'<form class="find" method="get" action="{ADMIN}"><label for="q">Tìm đơn</label><input id="q" name="q" '
+               f'<form class="find" method="get" action="{ADMIN}">{icon("search")}<label for="q">Tìm đơn</label><input id="q" name="q" '
                f'type="search" value="{e(q)}" placeholder="Tên, số điện thoại, mã đơn"></form></header>']
         out.append('<div class="tabs">' + ''.join(
             f'<a class="{"on" if k == tab and not q else ""}{" warn" if k == "trouble" and count(k) else ""}" '
-            f'href="{ADMIN}?tab={k}"><b>{count(k)}</b>{label}</a>' for k, label in TABS) + '</div>')
+            f'href="{ADMIN}?tab={k}"><b>{count(k)}</b>{label}</a>' for k, label in TABS + MORE_TABS) + '</div>')
         if query.get('msg'):
             out.append(f'<div class="msg" role="status">{e(query["msg"][:900])}</div>')
         if not self.cfg.ghtk_ready:
@@ -526,9 +531,6 @@ class AdminMixin:
                      'Chọn nhiều đơn để gửi cùng lúc</span><button>Xem phí các đơn đã chọn</button></div></form>')
         out.append(f'<div class="split"><section class="list">{table}</section>'
                    + (self._panel(opened, query.get('weight')) if opened is not None else '') + '</div>')
-        out.append('<p class="more">Xem thêm: ' + ' '.join(
-            f'<a href="{ADMIN}?tab={k}"{" aria-current=page" if k == tab and not q else ""}>{label} ({count(k)})</a>'
-            for k, label in MORE_TABS) + '</p>')
         out.append(self._connection())
         return self._shell('Đơn hàng PG Auto Health', ''.join(out), need + count('trouble'))
 
@@ -547,28 +549,32 @@ class AdminMixin:
                 f'value="{html.escape(url)}"><p>Ngoài webhook, trang này còn tự hỏi GHTK mỗi {c.ghtk_poll_minutes} phút.</p></details>')
 
     def _next_step(self, r):
-        """(button html, note) for the list."""
+        """Button of the list."""
         e = html.escape
         b, code = bucket(r), e(r['code'])
-        go = lambda text, cls='': f'<a class="btn {cls}" href="{ADMIN}?tab={b}&amp;open={code}">{text}</a>'
+        go = lambda text: f'<a class="btn" href="{ADMIN}?tab={b}&amp;open={code}">{text}</a>'
         if b == 'ship' and self.address_review(r)['locked']:
-            return go('Duyệt địa chỉ', 'soft'), 'Địa chỉ cần duyệt trước'
+            return go('Duyệt địa chỉ')
         if b == 'ship':
-            return go('Tạo vận đơn' if self.cfg.ghtk_ready else 'Xem đơn'), ''
-        if b == 'label' and not r['ship_label']:
-            return '', 'Đang tạo vận đơn'
-        if b == 'label':
-            pdf = f'<a class="btn soft" target="_blank" href="{ADMIN}/label/{code}">In nhãn</a>' if self.cfg.ghtk_ready else ''
-            return pdf, e(self._ship_text(r))
-        if b == 'moving':
-            return '', e(self._ship_text(r) if r['ship_label'] else 'Đổi trạng thái bằng tay')
-        if b == 'trouble':
-            return go('Xử lý', 'soft'), e(self._ship_text(r))
-        if b == 'unpaid':
-            return '', 'Tự chuyển khi tiền vào'
-        if b == 'dropped':
-            return '', e(PAY_VI.get(r['status'], r['status']))
-        return '', e(FULFILMENT_VI[r['fulfilment']])
+            return go('Tạo vận đơn' if self.cfg.ghtk_ready else 'Xem đơn')
+        if b == 'label' and r['ship_label'] and self.cfg.ghtk_ready:
+            return f'<a class="btn" target="_blank" href="{ADMIN}/label/{code}">{icon("print", 16)}In nhãn</a>'
+        return go('Xử lý') if b == 'trouble' else ''
+
+    def _tag(self, r):
+        """Status pill, with a longer note under it when there is one."""
+        b, tone, text = bucket(r), '', ''
+        if b == 'ship':
+            tone, text = 'wait', 'Chờ duyệt địa chỉ' if self.address_review(r)['locked'] else 'Cần gửi'
+        elif b in ('label', 'moving', 'trouble'):
+            tone = 'stop' if b == 'trouble' else 'go'
+            text = self._ship_text(r) if r['ship_label'] or b == 'trouble' else 'Đang tạo vận đơn' if b == 'label' else 'Đang giao'
+        elif b in ('unpaid', 'dropped'):
+            text = PAY_VI.get(r['status'], r['status']) + (': tự chuyển khi tiền vào' if b == 'unpaid' else '')
+        else:
+            tone, text = 'good' if b == 'done' else '', FULFILMENT_VI[r['fulfilment']]
+        short, _, note = html.escape(text).partition(': ')
+        return f'<span class="tag {tone}">{short}</span>' + (f'<small>{note}</small>' if note else '')
 
     def _ship_text(self, r):
         if uncertain(r):
@@ -582,22 +588,22 @@ class AdminMixin:
             return '<p class="empty">' + ('Không tìm thấy đơn nào.' if q else 'Không có đơn nào ở mục này.') + '</p>'
         body = []
         for r in rows:
-            button, note = self._next_step(r)
+            button = self._next_step(r)
             code = e(r['code'])
             area = ', '.join(x for x in (r['ward'], r['province']) if x)
             href = f'{ADMIN}?' + e(urlencode({'q': q, 'open': r['code']} if q else {'tab': tab, 'open': r['code']}))
             pay = {'bank': 'chuyển khoản', 'momo': 'MoMo'}.get(r['method'], r['method'])
-            paid = f'Đã trả, {pay}' if r['status'] == 'paid' else PAY_VI.get(r['status'], r['status'])
+            paid = pay if r['status'] == 'paid' else 'chưa trả tiền'
             pick = (f'<td class="pick"><input type="checkbox" name="code" value="{code}" aria-label="Chọn đơn {code}"></td>'
                     if bulk else '')
             on = ' class="on"' if opened is not None and opened['code'] == r['code'] else ''
             body.append(
-                f'<tr{on}>{pick}<td><a href="{href}">{code}</a><small>{e(when(r["created_at"]))}, {r["qty"]}&nbsp;bộ</small></td>'
-                f'<td><b>{e(r["name"])}</b><small>{e(area)}</small></td>'
-                f'<td>{money(r["amount"])}<small class="{"ok" if r["status"] == "paid" else "bad"}">{e(paid)}</small></td>'
-                f'<td>{button}{f"<small>{note}</small>" if note else ""}</td></tr>')
-        return ('<table><thead><tr>' + ('<th>Chọn</th>' if bulk else '')
-                + '<th>Đơn</th><th>Người nhận</th><th>Thanh toán</th><th>Việc tiếp theo</th></tr></thead><tbody>'
+                f'<tr{on}>{pick}<td><a href="{href}">{code}</a><small>{e(when(r["created_at"]))}</small></td>'
+                f'<td class="name">{e(r["name"])}<small>{e(area)}</small></td>'
+                f'<td class="num"><b>{money(r["amount"])}</b><small>{r["qty"]} bộ, {e(paid)}</small></td>'
+                f'<td class="state">{self._tag(r)}</td><td class="end">{button}</td></tr>')
+        return ('<table><thead><tr>' + ('<th class="pick"></th>' if bulk else '')
+                + '<th>Đơn</th><th>Người nhận</th><th class="num">Số tiền</th><th>Trạng thái</th><th class="end"></th></tr></thead><tbody>'
                 + ''.join(body) + '</tbody></table>')
 
     def _post(self, action, code, button, cls='soft', inner='', confirm=''):
@@ -609,17 +615,19 @@ class AdminMixin:
         e = html.escape
         code, b = r['code'], bucket(r)
         addr = pgah_email.address(r)
-        out = [f'<aside><div class="top"><h2>{e(code)}</h2><a href="{ADMIN}?tab={b}">Đóng</a></div>'
-               f'<p><b>{e(r["name"])}</b>, <a href="tel:{e(r["phone"])}">{e(r["phone"])}</a><br>{e(addr)}'
-               + (f'<br><small>{e(r["email"])}</small>' if r['email'] else '')
-               + (f'<br><small>Khách ghi chú: {e(r["note"])}</small>' if r['note'] else '') + '</p>']
+        line = lambda name, text: f'<div>{icon(name, 17)}<span>{text}</span></div>'
+        out = [f'<aside><div class="top"><h2>{e(code)}</h2><a href="{ADMIN}?tab={b}" aria-label="Đóng">{icon("close")}</a></div>'
+               f'<div>{self._tag(r)}</div><div class="who"><strong>{e(r["name"])}</strong>'
+               + line('phone', f'<a href="tel:{e(r["phone"])}">{e(r["phone"])}</a>') + line('pin', e(addr))
+               + (line('mail', e(r['email'])) if r['email'] else '')
+               + (line('note', f'Khách ghi chú: {e(r["note"])}') if r['note'] else '') + '</div>']
         ready = self.cfg.ghtk_ready
         if b == 'ship' and ready:
             weight = self.parcel_weight(r, weight_arg)
             fee, why, fixed = self.quote_fee(r, weight)
             fee_text = f'{money(fee)}, shop trả' if fee is not None else f'<span class="bad">{e(why)}</span>'
             out.append(
-                f'<dl><dt>Hàng</dt><dd>{r["qty"]} bộ ELM327</dd><dt>Thu hộ</dt><dd>0đ, khách đã trả</dd>'
+                f'<dl class="box"><dt>Hàng</dt><dd>{r["qty"]} bộ ELM327</dd><dt>Thu hộ</dt><dd>0đ, khách đã trả</dd>'
                 f'<dt>Phí GHTK</dt><dd>{fee_text}</dd>'
                 + (f'<dt>Gửi GHTK</dt><dd>{e(fixed)}<small>Đã tự sửa cho đúng cách ghi của GHTK</small></dd>' if fixed else '')
                 + f'<dt>Lấy tại</dt><dd>{e(self.cfg.ghtk_pick_address)}, {e(self.cfg.ghtk_pick_ward)}</dd>'
@@ -637,14 +645,14 @@ class AdminMixin:
                            + (' và gửi email mã vận đơn cho khách.' if r['email'] else '.') + '</small>')
         if r['ship_label']:
             lab = quote(r['ship_label'], safe='')
-            out.append(f'<dl><dt>Vận đơn</dt><dd><a target="_blank" rel="noopener" href="{pgah_email.TRACK_URL}{lab}">{e(r["ship_label"])}</a></dd>'
+            out.append(f'<dl class="box"><dt>Vận đơn</dt><dd><a target="_blank" rel="noopener" href="{pgah_email.TRACK_URL}{lab}">{e(r["ship_label"])}</a></dd>'
                        f'<dt>Trạng thái</dt><dd>{e(self._ship_text(r))}</dd>'
                        + (f'<dt>Cập nhật</dt><dd>{e(when(r["ship_status_at"]))}</dd>' if r['ship_status_at'] else '')
                        + (f'<dt>Phí GHTK</dt><dd>{money(r["ship_fee"])}</dd>' if r['ship_fee'] else '') + '</dl>')
             if ready:
                 acts = []
                 if b == 'label':
-                    acts.append(f'<a class="btn" target="_blank" href="{ADMIN}/label/{e(code)}">In nhãn</a>')
+                    acts.append(f'<a class="btn" target="_blank" href="{ADMIN}/label/{e(code)}">{icon("print", 16)}In nhãn</a>')
                 if b in ('label', 'moving', 'trouble'):
                     acts.append(self._post('refresh', code, 'Cập nhật trạng thái'))
                 if b == 'label':
@@ -662,6 +670,7 @@ class AdminMixin:
                                           confirm=f'Đưa {code} về mục Cần gửi?'))
         out.append('<h3>Hành trình đơn</h3>' + self._journey(r))
         out.append(self.mail_box(r))
+        out.append('<div class="folds">')
         if b == 'ship':
             fields = ''.join(f'<label for="a-{k}">{t}</label><input id="a-{k}" name="{k}" value="{e(r[k] or "")}">'
                              for k, t in (('name', 'Người nhận'), ('phone', 'Số điện thoại'), ('address', 'Số nhà, đường'),
@@ -676,7 +685,7 @@ class AdminMixin:
                           for k, t in FULFILMENT_VI.items())
         out.append(f'<details><summary>Đổi trạng thái bằng tay</summary><form method="post" action="{ADMIN}/orders/{e(code)}">'
                    f'<label for="ff">Trạng thái</label><select id="ff" name="fulfilment">{options}</select><button class="soft">Lưu</button></form></details>')
-        out.append(self._money(r) + '</aside>')
+        out.append(self._money(r) + '</div></aside>')
         return ''.join(out)
 
     def _money(self, r):
@@ -735,51 +744,8 @@ class AdminMixin:
         return self._shell('Gửi nhiều đơn', main, 0)
 
 
-CSS = """
-*{box-sizing:border-box;min-width:0}body{margin:0;background:#f3f5f6;color:#0d1b24;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-a{color:#0b6b50;text-underline-offset:3px}small{display:block;font-size:13px;color:#52616b}.ok{color:#0b6b50}.bad{color:#a3370b}
-h1{margin:0;font-size:28px;line-height:1.2;letter-spacing:-.02em}h2{margin:0;font-size:19px}h3{margin:0;font-size:15px}p{margin:0}
-.app{display:flex;min-height:100vh}nav{flex:0 0 212px;background:#07131d;padding:22px 14px;display:flex;flex-direction:column;gap:4px}
-.brand{color:#fff;font-weight:700;font-size:18px;padding:0 10px 14px}.brand span{color:#35e0b0}
-nav a{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:44px;padding:0 12px;border-radius:10px;color:#dbe6ec;text-decoration:none;font-weight:500}
-nav .out{margin-top:auto}nav .out button{width:100%;justify-content:flex-start;min-height:44px;padding:0 12px;border:0;border-radius:10px;background:none;color:#93a7b3;font:500 15px/1 system-ui,sans-serif;text-align:left;cursor:pointer}nav .out button:hover{color:#fff}
-.m{display:none}.group{padding:16px 12px 2px;font-size:13px;color:#93a7b3}nav a.on{background:#35e0b0;color:#04221a}main{flex:1;padding:26px clamp(16px,3vw,36px) 40px;display:flex;flex-direction:column;gap:18px}
-header{display:flex;flex-wrap:wrap;gap:14px;justify-content:space-between;align-items:end}header p{margin-top:4px;color:#52616b}
-label{font-size:13px;color:#52616b}.find{flex:0 1 270px;display:grid;gap:4px}
-input,select,button{font:inherit}input:not([type=checkbox]):not([type=hidden]),select{width:100%;height:44px;border:1px solid #8b9aa3;border-radius:10px;padding:0 12px;font-size:16px;background:#fff;color:#0d1b24}
-input[type=checkbox]{width:22px;height:22px;accent-color:#0b6b50}
-:focus-visible{outline:3px solid #1c9bd8;outline-offset:2px}
-button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border:0;border-radius:10px;background:#0b6b50;color:#fff;font-weight:600;text-decoration:none;cursor:pointer;white-space:nowrap}
-.soft{background:#e3eaed;color:#0d1b24}.main{width:100%;min-height:48px}button:disabled{opacity:.6;cursor:default}
-.tabs{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:8px}
-.tabs a{background:#fff;border:1px solid #dfe5e8;border-radius:12px;padding:12px 14px;color:#0d1b24;text-decoration:none;font-size:14px}
-.tabs b{display:block;font-size:26px;line-height:1.15}.tabs a.warn{color:#a3370b}.tabs a.on{background:#0b6b50;border-color:#0b6b50;color:#fff}
-.msg{background:#dcf8ee;color:#084c39;border-radius:12px;padding:12px 16px;font-weight:500}.msg.note{background:#fff1d6;color:#5c3b00}
-.split{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}.split .list{flex:999 1 500px}
-.list,aside{background:#fff;border:1px solid #dfe5e8;border-radius:14px}.list{overflow-x:auto}
-table{width:100%;border-collapse:collapse}th{text-align:left;font-size:13px;font-weight:500;color:#52616b}th,td{padding:12px;border-bottom:1px solid #e9edef;vertical-align:middle}
-tbody tr:last-child td{border-bottom:0}tr.on td{background:#eefaf6}td b{font-weight:600}td>a:not(.btn){font-weight:600}.pick{width:52px}.empty{padding:32px 18px;color:#52616b}
-.bulk{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;background:#07131d;color:#fff;padding:12px 16px}.bulk button{background:#35e0b0;color:#04221a}
-aside{flex:1 1 300px;padding:18px;display:flex;flex-direction:column;gap:14px}.top{display:flex;justify-content:space-between;align-items:center}
-dl{margin:0;background:#f3f5f6;border-radius:12px;padding:14px;display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:14px}dt{color:#52616b}dd{margin:0;overflow-wrap:anywhere}
-.acts{display:flex;flex-wrap:wrap;gap:8px}.weigh{display:grid;grid-template-columns:1fr auto;gap:4px 8px}.weigh label{grid-column:1/-1}
-details form{display:grid;gap:6px;padding-top:8px}summary{cursor:pointer;min-height:32px;color:#0b6b50;font-weight:500}details dl{margin-top:8px}
-.steps{list-style:none;margin:0;padding:0;display:grid;gap:10px}.steps li{position:relative;padding-left:24px;color:#5f6f79}.steps li.ok{color:#0d1b24}
-.steps li:before{content:"";position:absolute;left:0;top:5px;width:12px;height:12px;border-radius:50%;border:2px solid #94a3ab}.steps li.ok:before{background:#0b6b50;border-color:#0b6b50}
-.narrow{max-width:640px;display:grid;gap:18px}.card{background:#fff;border:1px solid #dfe5e8;border-radius:14px;padding:18px;display:grid;gap:12px}.card form{display:grid;gap:6px}
-.card .soft{justify-self:start}.card .main{margin-top:8px}.qr{display:flex;flex-wrap:wrap;gap:16px;align-items:center}.qr dl{flex:1 1 240px}.qr img{border:1px solid #dfe5e8;border-radius:12px;object-fit:contain;background:#fff}
-.check{display:flex;gap:10px;align-items:center;min-height:44px;font-size:15px;color:#0d1b24}.log{list-style:none;margin:0;padding:0;display:grid;gap:12px}
-.card p{margin:0}.card code{overflow-wrap:anywhere;background:#eef2f4;border-radius:6px;padding:2px 6px}
-.wide{max-width:860px}.links{display:grid;gap:6px;padding:8px 0}aside form{display:grid;gap:6px}aside form .soft{justify-self:start}aside .log{padding-top:8px}
-.filter{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:end}.filter form{display:grid;grid-template-columns:1fr 1fr auto;gap:4px 8px}
-.sum td:last-child{text-align:right;font-size:17px;font-variant-numeric:tabular-nums;white-space:nowrap}.sum td{padding:12px 10px}
-.bars{display:grid;gap:8px}.bars div{display:grid;grid-template-columns:62px 1fr 56px;gap:12px;align-items:center}.bars i{background:#f3f5f6;border-radius:6px;height:22px;overflow:hidden}.bars b{display:block;height:100%;background:#0b6b50}.bars span:last-child{text-align:right;font-weight:600}.bars span:first-child{color:#52616b}
-.more a{display:inline-block;padding:8px 10px 8px 0}.more a[aria-current]{font-weight:700}.conn p{margin:6px 0;color:#52616b}
-@media(max-width:760px){.app{display:block}nav{flex-direction:row;flex-wrap:wrap;padding:12px}.group{display:none}nav .out{margin:0}.m{display:block}.brand{width:100%;padding-bottom:6px}aside{order:-1}
-.list table,.list tbody{display:block}.list thead{display:none}.list tr{display:grid;gap:8px;padding:14px;border-bottom:1px solid #dfe5e8}.list td{border:0;padding:0;width:auto}tr.on{background:#eefaf6}}
-"""
-
 JS = """
+{const t=document.querySelector('.tabs .on');if(t)t.parentNode.scrollLeft=t.offsetLeft-t.parentNode.offsetLeft-40}
 {const b=document.getElementById('bulk');if(b){const p=document.getElementById('picked'),t=p.textContent;b.addEventListener('change',()=>{
 const n=b.querySelectorAll('input[name=code]:checked').length;p.textContent=n?'Đã chọn '+n+' đơn':t})
 b.addEventListener('submit',e=>{if(!b.querySelector('input[name=code]:checked')){e.preventDefault();p.textContent='Tích chọn ít nhất một đơn'}})}

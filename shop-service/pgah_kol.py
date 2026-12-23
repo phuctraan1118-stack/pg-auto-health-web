@@ -8,6 +8,7 @@ from datetime import datetime
 from urllib.parse import urlencode
 
 from pgah_admin import ADMIN, VN, money, when
+from pgah_icons import icon
 from pgah_bank import ACCOUNT_RE, BANKS, known_bank
 
 PAY_DAY = 22
@@ -82,14 +83,14 @@ class KolAdminMixin:
         pay_day = next_pay_day(today).strftime('%d/%m')
         head = f'Cần trả {money(total)} hoa hồng vào {pay_day}' if total else 'Chưa có hoa hồng nào cần trả'
         out = [f'<header><div><h1>{head}</h1><p>Chỉ tính đơn đã giao và qua {self.cfg.kol_hold_days} ngày đổi trả. '
-               f'Shop trả vào ngày {PAY_DAY} hằng tháng.</p></div><a class="btn" href="{ADMIN}/kol?new=1">Thêm KOL</a></header>',
+               f'Shop trả vào ngày {PAY_DAY} hằng tháng.</p></div><a class="btn" href="{ADMIN}/kol?new=1">{icon("plus")}Thêm KOL</a></header>',
                '<div class="tabs">' + ''.join(
                    f'<a class="{"on" if k == tab else ""}{" warn" if k == "pending" and groups[k] else ""}" '
                    f'href="{ADMIN}/kol?tab={k}"><b>{len(groups[k])}</b>{label}</a>' for k, label in TABS) + '</div>']
         if query.get('msg'):
             out.append(f'<div class="msg" role="status">{e(query["msg"][:300])}</div>')
         rows = ''.join(self._kol_row(k, s, tab, opened is not None and k['id'] == opened[0]['id']) for k, s in groups[tab])
-        table = ('<table><thead><tr><th>KOL</th><th>Đã bán</th><th>Đang chờ</th><th>Cần trả</th><th>Việc tiếp theo</th></tr>'
+        table = ('<table><thead><tr><th>KOL</th><th class="num">Đã bán</th><th class="num">Đang chờ</th><th class="num">Cần trả</th><th class="end"></th></tr>'
                  f'</thead><tbody>{rows}</tbody></table>' if rows else '<p class="empty">Không có KOL nào ở mục này.</p>')
         side = self._kol_panel(*opened, payouts, tab, today) if opened else self._kol_add() if query.get('new') else ''
         out.append(f'<div class="split"><section class="list">{table}</section>{side}</div>')
@@ -114,8 +115,8 @@ class KolAdminMixin:
         button = f'<a class="btn" href="{url}">{step}</a>' if step else f'<a href="{url}">Xem chi tiết</a>'
         sub = 'Mã ' + k['code'] if k['code'] else k['phone']
         return (f'<tr{" class=on" if on else ""}><td><a href="{url}">{e(k["name"])}</a><small>{e(sub)}</small></td>'
-                f'<td>{s["units_year"]} bộ<small>năm {s["year"]}</small></td><td>{money(s["waiting"])}<small class="m">đang chờ</small></td>'
-                f'<td><b>{money(max(s["balance"], 0))}</b><small class="m">cần trả</small></td><td>{button}'
+                f'<td class="num">{s["units_year"]} bộ<small>năm {s["year"]}</small></td><td class="num">{money(s["waiting"])}<small class="m">đang chờ</small></td>'
+                f'<td class="num"><b>{money(max(s["balance"], 0))}</b><small class="m">cần trả</small></td><td class="end">{button}'
                 + (f'<small>{e(note)}</small>' if note else '') + '</td></tr>')
 
     def _kol_panel(self, k, s, payouts, tab, today):
@@ -129,8 +130,8 @@ class KolAdminMixin:
         channel = e(k['channel'] or 'chưa có')
         if re.match(r'https?://[^\s]+$', k['channel'] or ''):
             channel = f'<a href="{channel}" target="_blank" rel="noopener noreferrer nofollow">{channel}</a>'
-        out = [f'<div class="top"><h2>{e(k["name"])}</h2><a href="{ADMIN}/kol?tab={e(tab)}">Đóng</a></div>',
-               f'<dl><dt>Trạng thái</dt><dd>{STATE[k["status"]]}</dd>'
+        out = [f'<div class="top"><h2>{e(k["name"])}</h2><a href="{ADMIN}/kol?tab={e(tab)}" aria-label="Đóng">{icon("close")}</a></div>',
+               f'<dl class="box"><dt>Trạng thái</dt><dd>{STATE[k["status"]]}</dd>'
                + (f'<dt>Mã</dt><dd><b>{e(k["code"])}</b></dd>' if k['code'] else '')
                + f'<dt>Điện thoại</dt><dd><a href="tel:{e(k["phone"])}">{e(k["phone"])}</a></dd><dt>Email</dt><dd>{e(k["email"] or "chưa có")}</dd>'
                f'<dt>Kênh</dt><dd>{channel}</dd>' + (f'<dt>Giới thiệu</dt><dd>{e(k["note"])}</dd>' if k['note'] else '') + '</dl>']
@@ -143,7 +144,7 @@ class KolAdminMixin:
             return '<aside>' + ''.join(out) + '</aside>'
         g = stages(s['ledger'])
         balance = max(s['balance'], 0)
-        out.append('<h3>Hoa hồng</h3><dl>'
+        out.append('<h3>Hoa hồng</h3><dl class="box">'
                    f'<dt>Chờ giao xong</dt><dd>{money(g["moving"][0])}, {g["moving"][1]} bộ</dd>'
                    f'<dt>Chờ {c.kol_hold_days} ngày đổi trả</dt><dd>{money(g["window"][0])}, {g["window"][1]} bộ</dd>'
                    f'<dt>Cần trả</dt><dd><b>{money(balance)}</b></dd><dt>Đã trả</dt><dd>{money(s["paid_out"])}</dd></dl>')
@@ -189,7 +190,7 @@ class KolAdminMixin:
         return '<aside>' + ''.join(out) + '</aside>'
 
     def _kol_add(self):
-        return (f'<aside><div class="top"><h2>Thêm KOL</h2><a href="{ADMIN}/kol">Đóng</a></div>'
+        return (f'<aside><div class="top"><h2>Thêm KOL</h2><a href="{ADMIN}/kol" aria-label="Đóng">{icon("close")}</a></div>'
                 f'<form method="post" action="{ADMIN}/kol/add"><label for="n1">Họ tên</label><input id="n1" name="name" required>'
                 '<label for="n2">Số điện thoại</label><input id="n2" name="phone" type="tel" required>'
                 '<label for="n3">Email, để tự gửi mã và link</label><input id="n3" name="email" type="email">'

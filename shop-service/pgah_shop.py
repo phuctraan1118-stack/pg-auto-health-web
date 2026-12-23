@@ -12,8 +12,17 @@ Endpoints
   GET  /api/shop/orders/<code>          payment status (no personal data)
   POST /api/shop/momo/ipn               MoMo server-to-server result (IPN)
   POST /api/shop/sepay/webhook          SePay bank-transfer notification
-  GET  /api/shop/admin                  order list (HTTP Basic auth)
+  POST /api/shop/ghtk/webhook?hash=X    GHTK shipment status
+  GET  /api/shop/admin                  order queues and detail (HTTP Basic auth), see pgah_admin.py
+  GET  /api/shop/admin/ship?code=...    review fees of several orders
+  POST /api/shop/admin/ship/<action>    create | link | cancel | again | refresh | address
+  GET  /api/shop/admin/label/<code>     GHTK label PDF
   POST /api/shop/admin/orders/<code>    set fulfilment status (Basic auth)
+  GET  /api/shop/kol/check?code=X       is a KOL referral code active (public)
+  POST /api/shop/kol/register           KOL self-registration, owner approves
+  GET  /api/shop/kol/me                 KOL dashboard (header X-KOL-Token)
+  GET  /api/shop/admin/kol              KOL list, approvals, commissions, payouts
+  POST /api/shop/admin/kol/<action>     add | approve | status | link | payout | bank
 """
 import base64
 import contextlib
@@ -35,7 +44,9 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import pgah_admin
 import pgah_email
+import pgah_ghtk
 
 VN = timezone(timedelta(hours=7))
 PREFIX = '/api/shop'
@@ -66,6 +77,11 @@ class Config:
         fee = env('SHIPPING_FEE_VND')
         self.shipping_fee = int(fee) if fee.isdigit() else None
         self.max_qty = env_int('MAX_QTY', 5)
+        self.vat_rate_bps = env_int('VAT_RATE_BPS', 1000)
+        if not 0 <= self.vat_rate_bps <= 10000:
+            raise ValueError('Invalid VAT_RATE_BPS')
+        # 1 = PRICE_VND is the final price with VAT included (owner 22/12/2026); 0 = VAT added on top.
+        self.price_includes_vat = env('PRICE_INCLUDES_VAT', '0') == '1'
         self.momo_endpoint = env('MOMO_ENDPOINT', 'https://test-payment.momo.vn').rstrip('/')
         self.momo_partner = env('MOMO_PARTNER_CODE')
         self.momo_access = env('MOMO_ACCESS_KEY')
@@ -87,6 +103,31 @@ class Config:
         self.notify_email = env('NOTIFY_EMAIL')
         self.admin_password = env('ADMIN_PASSWORD')
         self.order_limit_per_hour = env_int('ORDER_LIMIT_PER_IP_HOUR', 8)
+        # KOL affiliate programme (owner decision 22/12/2026).
+        self.kol_discount_bps = env_int('KOL_DISCOUNT_BPS', 500)     # buyer discount on goods
+        self.kol_rate_bps = env_int('KOL_RATE_BPS', 1500)            # units 1..tier-1 per year
+        self.kol_rate2_bps = env_int('KOL_RATE2_BPS', 2000)          # unit `tier` onward
+        self.kol_tier_unit = env_int('KOL_TIER_UNIT', 500)
+        self.kol_hold_days = env_int('KOL_HOLD_DAYS', 7)             # return window after delivery
+        # GHTK shipping. Without a token the admin works, but shipments are made by hand.
+        self.ghtk_endpoint = env('GHTK_ENDPOINT', 'https://services.giaohangtietkiem.vn').rstrip('/')
+        self.ghtk_token = env('GHTK_TOKEN')
+        self.ghtk_partner = env('GHTK_PARTNER_CODE')          # shop code, sent as X-Client-Source
+        self.ghtk_webhook_secret = env('GHTK_WEBHOOK_SECRET')
+        self.ghtk_pick_address_id = env('GHTK_PICK_ADDRESS_ID')
+        self.ghtk_pick_name = env('GHTK_PICK_NAME')
+        self.ghtk_pick_tel = env('GHTK_PICK_TEL')
+        self.ghtk_pick_address = env('GHTK_PICK_ADDRESS')
+        self.ghtk_pick_ward = env('GHTK_PICK_WARD')
+        self.ghtk_pick_province = env('GHTK_PICK_PROVINCE')
+        self.ghtk_transport = env('GHTK_TRANSPORT', 'road')
+        # 10 = buyer may inspect, 13 = call the shop when the buyer does not take the parcel
+        self.ghtk_tags = [int(t) for t in env('GHTK_TAGS', '10,13').split(',') if t.strip().isdigit()]
+        self.ghtk_unit_weight = env_int('GHTK_UNIT_WEIGHT_G', 200)
+        self.ghtk_poll_minutes = env_int('GHTK_POLL_MINUTES', 30)
+        for v in (self.kol_discount_bps, self.kol_rate_bps, self.kol_rate2_bps):
+            if not 0 <= v <= 10000:
+                raise ValueError('Invalid KOL rate')
 
     @property
     def momo_ready(self):
@@ -95,6 +136,11 @@ class Config:
     @property
     def sepay_ready(self):
         return bool(self.sepay_api_key and self.sepay_bank and self.sepay_account)
+
+    @property
+    def ghtk_ready(self):
+        return all((self.ghtk_token, self.ghtk_partner, self.ghtk_pick_name, self.ghtk_pick_tel,
+                    self.ghtk_pick_address, self.ghtk_pick_ward, self.ghtk_pick_province))
 
     @property
     def methods(self):
@@ -111,7 +157,7 @@ CREATE TABLE IF NOT EXISTS orders (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   status TEXT NOT NULL,            -- pending | paid | failed | expired
-  fulfilment TEXT NOT NULL DEFAULT 'new',  -- new | shipped | done | cancelled
+  fulfilment TEXT NOT NULL DEFAULT 'new',  -- new | shipped | done | cancelled | returned
   sku TEXT NOT NULL,
   qty INTEGER NOT NULL,
   unit_price INTEGER NOT NULL,
@@ -143,6 +189,29 @@ CREATE TABLE IF NOT EXISTS bank_tx (
   amount INTEGER,
   payload TEXT
 );
+CREATE TABLE IF NOT EXISTS kols (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT UNIQUE,                -- NULL until approved
+  status TEXT NOT NULL,            -- pending | active | paused | rejected
+  created_at TEXT NOT NULL,
+  approved_at TEXT,
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  email TEXT,
+  channel TEXT,
+  note TEXT,
+  bank TEXT,                       -- payout account, entered by the owner
+  token TEXT UNIQUE,               -- secret for the KOL dashboard link
+  source TEXT NOT NULL,            -- web | admin
+  ip TEXT
+);
+CREATE TABLE IF NOT EXISTS kol_payouts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kol_id INTEGER NOT NULL,
+  at TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  note TEXT
+);
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   at TEXT NOT NULL,
@@ -168,6 +237,16 @@ class Store:
             columns = {r['name'] for r in db.execute('PRAGMA table_info(orders)')}
             if 'method' not in columns:
                 db.execute("ALTER TABLE orders ADD COLUMN method TEXT NOT NULL DEFAULT 'momo'")
+            # Existing orders retain their original total; tax is never backfilled.
+            for name in ('vat_rate_bps', 'vat_amount', 'discount_bps', 'discount_amount', 'vat_included'):
+                if name not in columns:
+                    db.execute(f'ALTER TABLE orders ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0')
+            for name in ('kol_code', 'paid_at', 'done_at'):
+                if name not in columns:
+                    db.execute(f'ALTER TABLE orders ADD COLUMN {name} TEXT')
+            for name, kind in pgah_admin.SHIP_COLUMNS.items():
+                if name not in columns:
+                    db.execute(f'ALTER TABLE orders ADD COLUMN {name} {kind}')
 
     @contextlib.contextmanager
     def connect(self):
@@ -312,6 +391,8 @@ def validate_order(data, cfg):
         errors['email'] = 'Email chưa đúng.'
     if len(address) < 5:
         errors['address'] = 'Nhập số nhà, tên đường.'
+    if len(ward) < 2:
+        errors['ward'] = 'Nhập phường/xã nhận hàng.'
     if len(province) < 2:
         errors['province'] = 'Chọn tỉnh/thành phố.'
     if not 1 <= qty <= cfg.max_qty:
@@ -324,6 +405,34 @@ def validate_order(data, cfg):
     return errors, dict(method=method, name=name, phone=phone, email=email, address=address,
                         ward=ward, district=district, province=province,
                         note=note, qty=qty)
+
+
+FULFILMENT = ('new', 'shipped', 'done', 'cancelled', 'returned')
+KOL_CODE_RE = re.compile(r'^[A-Z0-9]{3,16}$')
+
+
+def normalize_kol_code(value):
+    return re.sub(r'[^A-Z0-9]', '', clean(value, 40).upper())[:16]
+
+
+def ascii_upper(text):
+    import unicodedata
+    text = unicodedata.normalize('NFD', text.replace('Đ', 'D').replace('đ', 'd'))
+    return ''.join(ch for ch in text if not unicodedata.combining(ch)).upper()
+
+
+def suggest_kol_code(name):
+    words = re.findall(r'[A-Z0-9]+', ascii_upper(name))
+    return (words[-1][:10] if words else 'KOL') + str(secrets.randbelow(90) + 10)
+
+
+def split_commission(net, qty, units_before, cfg):
+    """Commission for one order. Units numbered from 1 within the KOL's year: units
+    1..tier-1 earn rate 1, unit `tier` onward earns rate 2; an order crossing it is split."""
+    low = max(0, min(qty, cfg.kol_tier_unit - 1 - units_before))
+    high = qty - low
+    total = net * (low * cfg.kol_rate_bps + high * cfg.kol_rate2_bps)
+    return (total + qty * 5000) // (qty * 10000), low, high
 
 
 def money(n):
@@ -343,11 +452,13 @@ def build_message(subject, text, html_body, to, reply_to=None):
 
 # ---------------------------------------------------------------- app
 
-class App:
+class App(pgah_admin.AdminMixin):
     def __init__(self, cfg):
         self.cfg = cfg
         self.store = Store(cfg.db_path)
         self.momo = MoMo(cfg)
+        self.ghtk = pgah_ghtk.Ghtk(cfg)
+        self.fee_cache = {}
         self.hits = {}
         self.lock = threading.Lock()
 
@@ -371,7 +482,25 @@ class App:
             'sku': c.sku, 'name': c.product_name, 'price': c.price,
             'shipping_fee': c.shipping_fee, 'max_qty': c.max_qty,
             'open': c.accepting, 'payment': c.methods, 'currency': 'VND',
+            'price_includes_vat': c.price_includes_vat, 'vat_rate_bps': c.vat_rate_bps,
+            'shipping_fee_is_final': True, 'kol_discount_bps': c.kol_discount_bps,
         }
+
+    def totals(self, qty, discount_bps=0):
+        subtotal = qty * self.cfg.price
+        discount = (subtotal * discount_bps + 5000) // 10000
+        net = subtotal - discount
+        bps = self.cfg.vat_rate_bps
+        if self.cfg.price_includes_vat:
+            # VAT is the part already inside the price: net * r / (1 + r)
+            vat = (net * bps + (10000 + bps) // 2) // (10000 + bps)
+            amount = net + self.cfg.shipping_fee
+        else:
+            vat = (net * bps + 5000) // 10000
+            amount = net + vat + self.cfg.shipping_fee
+        return {'subtotal': subtotal, 'discount_bps': discount_bps, 'discount_amount': discount,
+                'vat_rate_bps': bps, 'vat_included': self.cfg.price_includes_vat,
+                'vat_amount': vat, 'shipping_fee': self.cfg.shipping_fee, 'amount': amount}
 
     def create_order(self, data, ip):
         c = self.cfg
@@ -382,9 +511,21 @@ class App:
         errors, order = validate_order(data, c)
         if errors:
             return 422, {'error': 'validation', 'fields': errors}
+        kol_code = None
+        ref = normalize_kol_code(data.get('ref'))
+        if ref:
+            kol = self.active_kol(ref)
+            if kol is None:
+                return 422, {'error': 'validation', 'fields': {
+                    'ref': 'Mã giới thiệu không đúng hoặc đã ngừng áp dụng.'}}
+            kol_code = kol['code']
         if not self.allow(ip):
             return 429, {'error': 'rate_limited', 'message': 'Bạn đặt quá nhiều đơn. Vui lòng thử lại sau.'}
-        amount = order['qty'] * c.price + c.shipping_fee
+        totals = self.totals(order['qty'], self.cfg.kol_discount_bps if kol_code else 0)
+        amount = totals['amount']
+        # Require an explicit reviewed total. Stale pages cannot place untaxed orders.
+        if type(data.get('expected_amount')) is not int or data['expected_amount'] != amount:
+            return 409, {'error': 'price_changed', 'message': 'Thông tin giá đã thay đổi. Vui lòng tải lại trang và kiểm tra tổng thanh toán.', **totals}
         stamp = now_iso()
         with self.store.connect() as db:
             code = new_code()
@@ -398,10 +539,14 @@ class App:
                  amount, order['name'], order['phone'], order['email'], order['address'],
                  order['ward'], order['district'], order['province'], order['note'], ip, code,
                  order['method']))
+            db.execute('UPDATE orders SET vat_rate_bps=?, vat_amount=?, discount_bps=?,'
+                       ' discount_amount=?, kol_code=?, vat_included=? WHERE code=?',
+                       (c.vat_rate_bps, totals['vat_amount'], totals['discount_bps'],
+                        totals['discount_amount'], kol_code, int(totals['vat_included']), code))
             self.store.event(db, code, 'created', {'amount': amount, 'qty': order['qty'],
-                                                   'method': order['method']})
+                                                   'method': order['method'], 'kol': kol_code})
         if order['method'] == 'bank':
-            return 201, dict({'code': code, 'amount': amount, 'method': 'bank'}, **self.bank_info(code, amount))
+            return 201, dict({'code': code, 'method': 'bank', **totals}, **self.bank_info(code, amount))
         info = f'PG Auto Health ELM327 x{order["qty"]} - {code}'
         try:
             result = self.momo.create(code, code, amount, info)
@@ -418,7 +563,7 @@ class App:
             db.execute('UPDATE orders SET momo_pay_url=?, updated_at=? WHERE code=?',
                        (pay_url, now_iso(), code))
             self.store.event(db, code, 'momo_created', {'resultCode': 0})
-        return 201, {'code': code, 'amount': amount, 'method': 'momo', 'pay_url': pay_url}
+        return 201, {'code': code, 'method': 'momo', 'pay_url': pay_url, **totals}
 
     # ------------------------------------------------------------ SePay
     def bank_info(self, code, amount):
@@ -463,9 +608,9 @@ class App:
             newly_paid = False
             if paid_total >= row['amount'] and row['status'] != 'paid':
                 db.execute("UPDATE orders SET status='paid', momo_trans_id=?, momo_pay_type='bank',"
-                           " momo_message=?, updated_at=? WHERE code=?",
+                           " momo_message=?, updated_at=?, paid_at=? WHERE code=?",
                            (clean(payload.get('referenceCode') or tx_id, 40),
-                            f'SePay {clean(payload.get("gateway"), 40)}', now_iso(), code))
+                            f'SePay {clean(payload.get("gateway"), 40)}', now_iso(), now_iso(), code))
                 newly_paid = True
         if newly_paid:
             threading.Thread(target=self.notify_paid, args=(code,), daemon=True).start()
@@ -502,9 +647,9 @@ class App:
                 return True
             if result_code == 0:
                 db.execute("UPDATE orders SET status='paid', momo_trans_id=?, momo_result_code=0,"
-                           " momo_message=?, momo_pay_type=?, updated_at=? WHERE code=?",
+                           " momo_message=?, momo_pay_type=?, updated_at=?, paid_at=? WHERE code=?",
                            (clean(payload.get('transId'), 40), clean(payload.get('message'), 300),
-                            clean(payload.get('payType'), 30), now_iso(), code))
+                            clean(payload.get('payType'), 30), now_iso(), now_iso(), code))
                 paid = True
             elif result_code in (1000, 7000, 7002, 9000):
                 # 1000: waiting for user, 7000/7002: processing, 9000: authorised
@@ -550,7 +695,11 @@ class App:
             with self.store.connect() as db:
                 row = db.execute('SELECT * FROM orders WHERE code=?', (code,)).fetchone()
         result = {'code': row['code'], 'status': row['status'], 'amount': row['amount'],
-                  'qty': row['qty'], 'method': row['method'], 'created_at': row['created_at']}
+                  'qty': row['qty'], 'method': row['method'], 'created_at': row['created_at'],
+                  'subtotal': row['qty'] * row['unit_price'], 'shipping_fee': row['shipping_fee'],
+                  'vat_rate_bps': row['vat_rate_bps'], 'vat_amount': row['vat_amount'],
+                  'discount_amount': row['discount_amount'], 'kol_code': row['kol_code'],
+                  'vat_included': bool(row['vat_included'])}
         if row['method'] == 'bank' and row['status'] == 'pending' and self.cfg.sepay_ready:
             result.update(self.bank_info(row['code'], row['amount']))
         return 200, result
@@ -597,44 +746,332 @@ class App:
             return False
         return user == 'admin' and hmac.compare_digest(password, self.cfg.admin_password)
 
-    def admin_page(self, status_filter):
-        with self.store.connect() as db:
-            if status_filter in ('pending', 'paid', 'failed', 'expired'):
-                rows = db.execute('SELECT * FROM orders WHERE status=? ORDER BY created_at DESC LIMIT 300',
-                                  (status_filter,)).fetchall()
-            else:
-                rows = db.execute('SELECT * FROM orders ORDER BY created_at DESC LIMIT 300').fetchall()
-        e = html.escape
-        body = []
-        for r in rows:
-            addr = ', '.join(x for x in (r['address'], r['ward'], r['district'], r['province']) if x)
-            options = ''.join(f'<option{" selected" if r["fulfilment"] == f else ""}>{f}</option>'
-                              for f in ('new', 'shipped', 'done', 'cancelled'))
-            body.append(
-                f'<tr class="{e(r["status"])}"><td>{e(r["code"])}<br><small>{e(r["created_at"])}</small></td>'
-                f'<td>{e(r["status"])} · {e(r["method"])}<br><small>{e(r["momo_trans_id"] or "")}</small></td>'
-                f'<td>{r["qty"]}</td><td>{money(r["amount"])}</td>'
-                f'<td>{e(r["name"])}<br>{e(r["phone"])}<br><small>{e(r["email"] or "")}</small></td>'
-                f'<td>{e(addr)}<br><small>{e(r["note"] or "")}</small></td>'
-                f'<td><form method="post" action="{PREFIX}/admin/orders/{e(r["code"])}">'
-                f'<select name="fulfilment">{options}</select> <button>Lưu</button></form></td></tr>')
-        return ('<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex">'
-                '<title>Đơn hàng PG Auto Health</title><style>body{font:14px system-ui;margin:20px}'
-                'table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6px;'
-                'vertical-align:top;text-align:left}tr.paid{background:#eaffea}tr.failed,tr.expired'
-                '{color:#888}</style><h1>Đơn hàng</h1><p><a href="?">Tất cả</a> · <a href="?status=paid">'
-                'Đã thanh toán</a> · <a href="?status=pending">Chờ thanh toán</a></p><table><tr><th>Mã</th>'
-                '<th>Thanh toán</th><th>SL</th><th>Tổng</th><th>Người nhận</th><th>Địa chỉ</th>'
-                '<th>Giao hàng</th></tr>' + ''.join(body) + '</table>')
-
     def set_fulfilment(self, code, value):
-        if value not in ('new', 'shipped', 'done', 'cancelled') or not CODE_RE.match(code):
+        if value not in FULFILMENT or not CODE_RE.match(code):
             return False
         with self.store.connect() as db:
-            cur = db.execute('UPDATE orders SET fulfilment=?, updated_at=? WHERE code=?',
-                             (value, now_iso(), code))
+            # done_at starts the KOL return window; it is kept from the first delivery.
+            cur = db.execute('UPDATE orders SET fulfilment=?, updated_at=?, done_at=CASE WHEN ?'
+                             " = 'done' AND done_at IS NULL THEN ? ELSE done_at END WHERE code=?",
+                             (value, now_iso(), value, now_iso(), code))
             self.store.event(db, code, 'fulfilment', value)
             return cur.rowcount == 1
+
+    # ------------------------------------------------------------ KOL affiliate
+    def active_kol(self, code):
+        with self.store.connect() as db:
+            return db.execute("SELECT * FROM kols WHERE code=? AND status='active'", (code,)).fetchone()
+
+    def kol_check(self, code):
+        code = normalize_kol_code(code)
+        kol = self.active_kol(code) if KOL_CODE_RE.match(code) else None
+        if kol is None:
+            return 404, {'valid': False}
+        return 200, {'valid': True, 'code': kol['code'], 'discount_bps': self.cfg.kol_discount_bps}
+
+    def kol_register(self, data, ip):
+        if data.get('website'):
+            return 400, {'error': 'invalid'}
+        name = clean(data.get('name'), 80)
+        phone = re.sub(r'[\s.\-()]', '', clean(data.get('phone'), 20))
+        email = clean(data.get('email'), 254)
+        channel = clean(data.get('channel'), 300)
+        note = clean(data.get('note'), 500)
+        errors = {}
+        if len(name) < 2:
+            errors['name'] = 'Nhập họ tên.'
+        if not PHONE_RE.match(phone):
+            errors['phone'] = 'Số điện thoại Việt Nam chưa đúng.'
+        if not EMAIL_RE.match(email):
+            errors['email'] = 'Nhập email để nhận mã và link theo dõi.'
+        if len(channel) < 4:
+            errors['channel'] = 'Nhập link kênh hoặc trang bạn dùng để giới thiệu.'
+        if data.get('agree') not in (True, 'on', '1', 1):
+            errors['agree'] = 'Cần đồng ý điều khoản chương trình.'
+        if errors:
+            return 422, {'error': 'validation', 'fields': errors}
+        if not self.allow('kol:' + ip):
+            return 429, {'error': 'rate_limited', 'message': 'Bạn gửi quá nhiều lần. Vui lòng thử lại sau.'}
+        with self.store.connect() as db:
+            dup = db.execute("SELECT 1 FROM kols WHERE phone=? AND status IN ('pending','active','paused')",
+                             (phone,)).fetchone()
+            if not dup:
+                db.execute('INSERT INTO kols(status,created_at,name,phone,email,channel,note,source,ip)'
+                           " VALUES('pending',?,?,?,?,?,?,'web',?)",
+                           (now_iso(), name, phone, email, channel, note, ip))
+                self.store.event(db, None, 'kol_register', {'phone': phone[-3:]})
+        if not dup:
+            threading.Thread(target=self.send_mail, args=(
+                self.cfg.notify_email, 'KOL mới đăng ký: ' + name,
+                f'{name} - {phone} - {email}\nKênh: {channel}\nGhi chú: {note}\n\n'
+                f'Duyệt tại {self.cfg.public_base}{PREFIX}/admin/kol'), daemon=True).start()
+        return 201, {'ok': True}
+
+    def kol_ledger(self, db, code, now=None):
+        """Every paid order of a KOL with its commission and state."""
+        cfg = self.cfg
+        now = now or datetime.now(VN)
+        rows = db.execute("SELECT * FROM orders WHERE kol_code=? AND status='paid'"
+                          ' ORDER BY paid_at, created_at, code', (code,)).fetchall()
+        units = {}
+        out = []
+        for r in rows:
+            year = (r['paid_at'] or r['created_at'])[:4]
+            net = r['qty'] * r['unit_price'] - r['discount_amount']
+            item = {'code': r['code'], 'paid_at': r['paid_at'] or r['created_at'], 'year': year,
+                    'qty': r['qty'], 'net': net, 'commission': 0, 'low': 0, 'high': 0}
+            if r['fulfilment'] in ('cancelled', 'returned'):
+                item['state'] = 'void'
+            else:
+                before = units.get(year, 0)
+                units[year] = before + r['qty']
+                item['units_from'] = before + 1
+                item['commission'], item['low'], item['high'] = split_commission(net, r['qty'], before, cfg)
+                done = datetime.fromisoformat(r['done_at']) if r['done_at'] else None
+                if done and done + timedelta(days=cfg.kol_hold_days) <= now:
+                    item['state'] = 'eligible'
+                else:
+                    item['state'] = 'waiting'
+                    if done:
+                        item['eligible_on'] = (done + timedelta(days=cfg.kol_hold_days)).date().isoformat()
+            out.append(item)
+        return out, units
+
+    def kol_summary(self, db, kol, now=None):
+        ledger, units = self.kol_ledger(db, kol['code'], now) if kol['code'] else ([], {})
+        paid_out = db.execute('SELECT COALESCE(SUM(amount),0) FROM kol_payouts WHERE kol_id=?',
+                              (kol['id'],)).fetchone()[0]
+        eligible = sum(i['commission'] for i in ledger if i['state'] == 'eligible')
+        waiting = sum(i['commission'] for i in ledger if i['state'] == 'waiting')
+        year = str((now or datetime.now(VN)).year)
+        return {'ledger': ledger, 'units_year': units.get(year, 0), 'year': year,
+                'eligible': eligible, 'waiting': waiting, 'paid_out': paid_out,
+                'balance': eligible - paid_out}
+
+    def kol_dashboard(self, token):
+        if not token or len(token) < 20:
+            return 404, {'error': 'not_found'}
+        with self.store.connect() as db:
+            kol = db.execute("SELECT * FROM kols WHERE token=? AND status IN ('active','paused')",
+                             (token,)).fetchone()
+            if kol is None:
+                return 404, {'error': 'not_found'}
+            summary = self.kol_summary(db, kol)
+            payouts = [dict(at=r['at'], amount=r['amount'], note=r['note'] or '') for r in db.execute(
+                'SELECT * FROM kol_payouts WHERE kol_id=? ORDER BY at DESC', (kol['id'],))]
+        c = self.cfg
+        orders = [{'ref': '…' + i['code'][-4:], 'paid_at': i['paid_at'][:10], 'qty': i['qty'],
+                   'net': i['net'], 'commission': i['commission'], 'state': i['state'],
+                   'eligible_on': i.get('eligible_on')} for i in reversed(summary['ledger'])]
+        return 200, {
+            'name': kol['name'], 'code': kol['code'], 'status': kol['status'],
+            'link': f'{c.public_base}/vi/mua/?ref={kol["code"]}',
+            'discount_bps': c.kol_discount_bps, 'rate_bps': c.kol_rate_bps,
+            'rate2_bps': c.kol_rate2_bps, 'tier_unit': c.kol_tier_unit, 'hold_days': c.kol_hold_days,
+            'year': summary['year'], 'units_year': summary['units_year'],
+            'eligible': summary['eligible'], 'waiting': summary['waiting'],
+            'paid_out': summary['paid_out'], 'balance': summary['balance'],
+            'orders': orders[:200], 'payouts': payouts}
+
+    @property
+    def mail_ready(self):
+        return bool(self.cfg.smtp_host and self.cfg.smtp_from)
+
+    @staticmethod
+    def phone_ok(phone):
+        return bool(PHONE_RE.match(phone))
+
+    def deliver_message(self, subject, text, html_body, to):
+        """Send one HTML email; raises when it cannot be sent."""
+        c = self.cfg
+        msg = build_message(subject, text, html_body, to=to, reply_to=c.notify_email or None)
+        msg['From'] = c.smtp_from
+        smtp_cls = smtplib.SMTP_SSL if c.smtp_port == 465 else smtplib.SMTP
+        with smtp_cls(c.smtp_host, c.smtp_port, timeout=20) as smtp:
+            if smtp_cls is smtplib.SMTP:
+                smtp.starttls()
+            if c.smtp_user:
+                smtp.login(c.smtp_user, c.smtp_password)
+            smtp.send_message(msg)
+
+    def send_mail(self, to, subject, text):
+        c = self.cfg
+        if not (to and c.smtp_host and c.smtp_from):
+            return
+        msg = EmailMessage()
+        msg['Subject'], msg['To'], msg['From'] = subject, to, c.smtp_from
+        msg.set_content(text)
+        try:
+            smtp_cls = smtplib.SMTP_SSL if c.smtp_port == 465 else smtplib.SMTP
+            with smtp_cls(c.smtp_host, c.smtp_port, timeout=20) as smtp:
+                if smtp_cls is smtplib.SMTP:
+                    smtp.starttls()
+                if c.smtp_user:
+                    smtp.login(c.smtp_user, c.smtp_password)
+                smtp.send_message(msg)
+        except Exception:
+            log.exception('email failed: %s', subject)
+
+    def kol_welcome(self, kol):
+        c = self.cfg
+        self.send_mail(kol['email'], 'Mã KOL PG Auto Health của bạn: ' + kol['code'],
+                       f'Chào {kol["name"]},\n\nBạn đã tham gia chương trình KOL của PG Auto Health.\n\n'
+                       f'Mã giới thiệu: {kol["code"]}\n'
+                       f'Link bán hàng: {c.public_base}/vi/mua/?ref={kol["code"]}\n'
+                       f'Người mua qua link hoặc nhập mã được giảm {c.kol_discount_bps / 100:g}% tiền hàng.\n\n'
+                       f'Trang theo dõi doanh số và hoa hồng (giữ riêng, không chia sẻ):\n'
+                       f'{c.public_base}/vi/kol/tai-khoan/#t={kol["token"]}\n\n'
+                       f'Điều khoản: {c.public_base}/vi/chinh-sach/chuong-trinh-kol.html\n'
+                       'Hỗ trợ: Zalo/hotline 0845 646 648.\n')
+
+    def admin_kol_action(self, action, form):
+        e = clean
+        with self.store.connect() as db:
+            kid = form.get('id', '')
+            kol = db.execute('SELECT * FROM kols WHERE id=?', (kid,)).fetchone() if kid.isdigit() else None
+            if action == 'add':
+                name = e(form.get('name'), 80)
+                phone = re.sub(r'[\s.\-()]', '', e(form.get('phone'), 20))
+                email = e(form.get('email'), 254)
+                code = normalize_kol_code(form.get('code')) or suggest_kol_code(name)
+                if len(name) < 2 or not PHONE_RE.match(phone) or (email and not EMAIL_RE.match(email)):
+                    return 'Thiếu họ tên hoặc số điện thoại/email chưa đúng.'
+                if not KOL_CODE_RE.match(code) or db.execute('SELECT 1 FROM kols WHERE code=?', (code,)).fetchone():
+                    return f'Mã {code} không hợp lệ (3-16 chữ cái hoặc số) hoặc đã có người dùng.'
+                db.execute('INSERT INTO kols(code,status,created_at,approved_at,name,phone,email,channel,'
+                           "note,bank,token,source) VALUES(?,'active',?,?,?,?,?,?,?,?,?,'admin')",
+                           (code, now_iso(), now_iso(), name, phone, email, e(form.get('channel'), 300),
+                            e(form.get('note'), 500), e(form.get('bank'), 200), secrets.token_urlsafe(24)))
+                self.store.event(db, None, 'kol_add', code)
+                kol = db.execute('SELECT * FROM kols WHERE code=?', (code,)).fetchone()
+                threading.Thread(target=self.kol_welcome, args=(dict(kol),), daemon=True).start()
+                return None
+            if kol is None:
+                return 'Không tìm thấy KOL.'
+            if action == 'approve':
+                if kol['status'] != 'pending':
+                    return 'KOL này không ở trạng thái chờ duyệt.'
+                code = normalize_kol_code(form.get('code')) or suggest_kol_code(kol['name'])
+                if not KOL_CODE_RE.match(code) or db.execute('SELECT 1 FROM kols WHERE code=?', (code,)).fetchone():
+                    return f'Mã {code} không hợp lệ hoặc đã có người dùng.'
+                db.execute("UPDATE kols SET code=?, status='active', approved_at=?, token=? WHERE id=?",
+                           (code, now_iso(), secrets.token_urlsafe(24), kol['id']))
+                self.store.event(db, None, 'kol_approve', code)
+                kol = db.execute('SELECT * FROM kols WHERE id=?', (kol['id'],)).fetchone()
+                threading.Thread(target=self.kol_welcome, args=(dict(kol),), daemon=True).start()
+            elif action == 'status':
+                value = form.get('status')
+                allowed = {'pending': ('rejected',), 'active': ('paused',), 'paused': ('active',)}
+                if value not in allowed.get(kol['status'], ()):
+                    return 'Không đổi được trạng thái.'
+                db.execute('UPDATE kols SET status=? WHERE id=?', (value, kol['id']))
+                self.store.event(db, None, 'kol_status', f'{kol["code"] or kol["id"]}:{value}')
+            elif action == 'link':
+                if not kol['code']:
+                    return 'KOL chưa được duyệt.'
+                db.execute('UPDATE kols SET token=? WHERE id=?', (secrets.token_urlsafe(24), kol['id']))
+                self.store.event(db, None, 'kol_new_link', kol['code'])
+            elif action == 'bank':
+                db.execute('UPDATE kols SET bank=? WHERE id=?', (e(form.get('bank'), 200), kol['id']))
+            elif action == 'payout':
+                try:
+                    amount = int(re.sub(r'[^\d]', '', form.get('amount', '')) or 0)
+                except ValueError:
+                    amount = 0
+                if amount <= 0:
+                    return 'Nhập số tiền đã chuyển.'
+                db.execute('INSERT INTO kol_payouts(kol_id,at,amount,note) VALUES(?,?,?,?)',
+                           (kol['id'], now_iso(), amount, e(form.get('note'), 200)))
+                self.store.event(db, None, 'kol_payout', {'kol': kol['code'], 'amount': amount})
+            else:
+                return 'Thao tác không hợp lệ.'
+        return None
+
+    def admin_kol_page(self, flash=''):
+        esc = html.escape
+        c = self.cfg
+        with self.store.connect() as db:
+            kols = db.execute("SELECT * FROM kols ORDER BY CASE status WHEN 'pending' THEN 0 "
+                              "WHEN 'active' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, id DESC").fetchall()
+            rows = []
+            total_due = 0
+            for k in kols:
+                s = self.kol_summary(db, k)
+                if k['status'] == 'pending':
+                    action = (f'<form method="post" action="{PREFIX}/admin/kol/approve"><input type="hidden" '
+                              f'name="id" value="{k["id"]}">Mã <input name="code" size="10" '
+                              f'value="{esc(suggest_kol_code(k["name"]))}"> <button>Duyệt</button></form>'
+                              f'<form method="post" action="{PREFIX}/admin/kol/status"><input type="hidden" '
+                              f'name="id" value="{k["id"]}"><input type="hidden" name="status" value="rejected">'
+                              '<button>Từ chối</button></form>')
+                elif k['status'] in ('active', 'paused'):
+                    total_due += max(s['balance'], 0)
+                    nxt = 'paused' if k['status'] == 'active' else 'active'
+                    label = 'Tạm ngưng mã' if nxt == 'paused' else 'Mở lại mã'
+                    link = f'{c.public_base}/vi/kol/tai-khoan/#t={k["token"]}'
+                    action = (f'<form method="post" action="{PREFIX}/admin/kol/payout"><input type="hidden" '
+                              f'name="id" value="{k["id"]}">Đã chuyển <input name="amount" size="9" '
+                              f'value="{max(s["balance"], 0)}"> đ, ghi chú <input name="note" size="12"> '
+                              '<button>Ghi nhận đã trả</button></form>'
+                              f'<form method="post" action="{PREFIX}/admin/kol/bank"><input type="hidden" '
+                              f'name="id" value="{k["id"]}">TK nhận <input name="bank" size="22" '
+                              f'value="{esc(k["bank"] or "")}"> <button>Lưu</button></form>'
+                              f'<form method="post" action="{PREFIX}/admin/kol/status"><input type="hidden" '
+                              f'name="id" value="{k["id"]}"><input type="hidden" name="status" value="{nxt}">'
+                              f'<button>{label}</button></form>'
+                              f'<details><summary>Link theo dõi của KOL</summary><input readonly size="50" '
+                              f'value="{esc(link)}"><form method="post" action="{PREFIX}/admin/kol/link">'
+                              f'<input type="hidden" name="id" value="{k["id"]}"><button>Đổi link mới '
+                              '(link cũ hết hiệu lực)</button></form></details>')
+                else:
+                    action = ''
+                rows.append(
+                    f'<tr class="{esc(k["status"])}"><td><b>{esc(k["code"] or "chưa có mã")}</b><br>'
+                    f'<small>{esc(k["status"])} · {esc(k["source"])}<br>{esc(k["created_at"][:10])}</small></td>'
+                    f'<td>{esc(k["name"])}<br>{esc(k["phone"])}<br><small>{esc(k["email"] or "")}</small></td>'
+                    f'<td><small>{esc(k["channel"] or "")}<br>{esc(k["note"] or "")}</small></td>'
+                    f'<td>{s["units_year"]} bộ ({s["year"]})</td>'
+                    f'<td>Chờ hết hạn đổi trả: {money(s["waiting"])}<br>Đủ điều kiện: {money(s["eligible"])}'
+                    f'<br>Đã trả: {money(s["paid_out"])}<br><b>Còn phải trả: {money(s["balance"])}</b></td>'
+                    f'<td>{action}</td></tr>')
+        flash_html = f'<p class="flash">{esc(flash)}</p>' if flash else ''
+        return ('<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex">'
+                '<title>KOL PG Auto Health</title><style>body{font:14px system-ui;margin:20px}'
+                'table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6px;'
+                'vertical-align:top;text-align:left}tr.pending{background:#fff8e1}tr.paused,tr.rejected'
+                '{color:#888}form{margin:0 0 6px}.flash{background:#ffecec;padding:8px}</style>'
+                f'<p><a href="{PREFIX}/admin">← Đơn hàng</a></p><h1>KOL và hoa hồng</h1>{flash_html}'
+                f'<p>Người mua giảm {c.kol_discount_bps / 100:g}% tiền hàng. Hoa hồng {c.kol_rate_bps / 100:g}% '
+                f'cho bộ thứ 1 đến {c.kol_tier_unit - 1} trong năm, {c.kol_rate2_bps / 100:g}% từ bộ thứ '
+                f'{c.kol_tier_unit}, tính trên tiền hàng sau giảm (số lượng × đơn giá − giảm giá), không gồm phí giao. Đủ điều kiện '
+                f'sau {c.kol_hold_days} ngày kể từ khi đơn chuyển sang "done". Đơn "cancelled" hoặc "returned" '
+                'không tính. Trả hoa hồng ngày 22 hằng tháng.</p>'
+                f'<p><b>Tổng còn phải trả: {money(total_due)}</b></p>'
+                '<table><tr><th>Mã</th><th>KOL</th><th>Kênh</th><th>Đã bán</th><th>Hoa hồng</th>'
+                '<th>Thao tác</th></tr>' + ''.join(rows) + '</table>'
+                f'<h2>Thêm KOL</h2><form method="post" action="{PREFIX}/admin/kol/add">'
+                'Họ tên <input name="name" required> SĐT <input name="phone" required> Email <input name="email"> '
+                'Kênh <input name="channel"> Mã (để trống để tự tạo) <input name="code" size="10"> '
+                'TK nhận <input name="bank"> <button>Thêm</button></form>')
+
+
+def parse_body(content_type, raw):
+    """JSON, urlencoded or multipart body -> dict (GHTK's own examples use all three)."""
+    from urllib.parse import parse_qs
+    try:
+        if 'json' in content_type:
+            data = json.loads(raw.decode())
+            return data if isinstance(data, dict) else {}
+        if 'multipart/form-data' in content_type:
+            from email import policy
+            from email.parser import BytesParser
+            msg = BytesParser(policy=policy.default).parsebytes(
+                b'Content-Type: ' + content_type.encode() + b'\r\n\r\n' + raw)
+            return {p.get_param('name', header='content-disposition'): p.get_payload(decode=True).decode().strip()
+                    for p in msg.iter_parts()}
+        return {k: v[0] for k, v in parse_qs(raw.decode()).items()}
+    except Exception:
+        return {}
 
 
 def make_handler(app):
@@ -643,7 +1080,8 @@ def make_handler(app):
         sys_version = ''
 
         def log_message(self, fmt, *args):
-            log.info('%s %s', self.client_ip(), fmt % args)
+            # Query strings can hold the GHTK webhook secret or a buyer's phone number.
+            log.info('%s %s', self.client_ip(), re.sub(r'\?\S*', '', fmt % args))
 
         def client_ip(self):
             return self.headers.get('X-Real-IP') or self.client_address[0]
@@ -672,6 +1110,15 @@ def make_handler(app):
                 raise ValueError('too large')
             return self.rfile.read(length) if length else b''
 
+        def same_origin(self):
+            # Admin forms are posted by the browser from our own pages; refuse cross-site posts.
+            base = app.cfg.public_base
+            origin = self.headers.get('Origin')
+            if origin:
+                return origin.rstrip('/') == base
+            referer = self.headers.get('Referer') or ''
+            return referer == base or referer.startswith(base + '/')
+
         def path_only(self):
             return self.path.split('?', 1)[0]
 
@@ -688,12 +1135,35 @@ def make_handler(app):
             if path.startswith(f'{PREFIX}/orders/'):
                 status, payload = app.status(path.rsplit('/', 1)[1])
                 return self.send(status, payload)
-            if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/'):
+            if path == f'{PREFIX}/kol/check':
+                status, payload = app.kol_check(self.query().get('code', ''))
+                return self.send(status, payload)
+            if path == f'{PREFIX}/kol/me':
+                status, payload = app.kol_dashboard((self.headers.get('X-KOL-Token') or '').strip())
+                return self.send(status, payload)
+            if path == f'{PREFIX}/admin/kol':
                 if not app.admin_ok(self.headers.get('Authorization')):
                     return self.send(401, 'Unauthorized', 'text/plain; charset=utf-8',
                                      {'WWW-Authenticate': 'Basic realm="pgah-shop"'})
-                page = app.admin_page(self.query().get('status'))
-                return self.send(200, page, 'text/html; charset=utf-8')
+                return self.send(200, app.admin_kol_page(clean(self.query().get('msg'), 200)),
+                                 'text/html; charset=utf-8')
+            if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/ship') \
+                    or path.startswith(f'{PREFIX}/admin/label/'):
+                if not app.admin_ok(self.headers.get('Authorization')):
+                    return self.send(401, 'Unauthorized', 'text/plain; charset=utf-8',
+                                     {'WWW-Authenticate': 'Basic realm="pgah-shop"'})
+                if path.startswith(f'{PREFIX}/admin/label/'):
+                    pdf, error = app.label_pdf(path.rsplit('/', 1)[1])
+                    if pdf is None:
+                        return self.send(502, error, 'text/plain; charset=utf-8')
+                    return self.send(200, pdf, 'application/pdf')
+                if path.endswith('/ship'):
+                    from urllib.parse import parse_qs, urlsplit
+                    page = app.admin_ship_review(parse_qs(urlsplit(self.path).query).get('code', []))
+                    if page is None:
+                        return self.send(303, None, extra={'Location': f'{PREFIX}/admin?tab=ship'})
+                    return self.send(200, page, 'text/html; charset=utf-8')
+                return self.send(200, app.admin_orders_page(self.query()), 'text/html; charset=utf-8')
             return self.send(404, {'error': 'not_found'})
 
         def do_POST(self):
@@ -710,6 +1180,14 @@ def make_handler(app):
                     return self.send(400, {'error': 'invalid_json'})
                 status, payload = app.create_order(data, self.client_ip())
                 return self.send(status, payload)
+            if path == f'{PREFIX}/kol/register':
+                try:
+                    data = json.loads(raw.decode() or '{}')
+                    assert isinstance(data, dict)
+                except Exception:
+                    return self.send(400, {'error': 'invalid_json'})
+                status, payload = app.kol_register(data, self.client_ip())
+                return self.send(status, payload)
             if path == f'{PREFIX}/momo/ipn':
                 try:
                     payload = json.loads(raw.decode())
@@ -725,14 +1203,31 @@ def make_handler(app):
                     return self.send(400, {'success': False})
                 status, body = app.handle_sepay(self.headers.get('Authorization'), payload)
                 return self.send(status, body)
-            if path.startswith(f'{PREFIX}/admin/orders/'):
+            if path == f'{PREFIX}/ghtk/webhook':
+                status, body = app.handle_ghtk(self.query().get('hash'),
+                                               parse_body(self.headers.get('Content-Type') or '', raw))
+                return self.send(status, body)
+            if path.startswith(f'{PREFIX}/admin/'):
                 if not app.admin_ok(self.headers.get('Authorization')):
                     return self.send(401, 'Unauthorized', 'text/plain; charset=utf-8',
                                      {'WWW-Authenticate': 'Basic realm="pgah-shop"'})
-                from urllib.parse import parse_qs
-                form = {k: v[0] for k, v in parse_qs(raw.decode()).items()}
-                ok = app.set_fulfilment(path.rsplit('/', 1)[1], form.get('fulfilment', ''))
-                return self.send(303 if ok else 400, None, extra={'Location': f'{PREFIX}/admin'})
+                if not self.same_origin():
+                    return self.send(403, 'Forbidden', 'text/plain; charset=utf-8')
+                from urllib.parse import parse_qs, quote, urlencode
+                lists = parse_qs(raw.decode())
+                form = {k: v[0] for k, v in lists.items()}
+            if path.startswith(f'{PREFIX}/admin/kol/'):
+                error = app.admin_kol_action(path.rsplit('/', 1)[1], form)
+                target = f'{PREFIX}/admin/kol' + (f'?msg={quote(error)}' if error else '')
+                return self.send(303, None, extra={'Location': target})
+            if path.startswith((f'{PREFIX}/admin/orders/', f'{PREFIX}/admin/ship/')):
+                name = path.rsplit('/', 1)[1]
+                if path.startswith(f'{PREFIX}/admin/ship/'):
+                    msg, tab, code = app.admin_ship_action(name, form, lists)
+                else:
+                    msg, tab, code = app.admin_set_fulfilment(name, form.get('fulfilment', ''))
+                return self.send(303, None, extra={'Location': f'{PREFIX}/admin?' + urlencode(
+                    {'tab': tab, 'open': code, 'msg': msg[:900]})})
             return self.send(404, {'error': 'not_found'})
 
     return Handler
@@ -742,6 +1237,7 @@ def main():
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     cfg = Config()
     app = App(cfg)
+    app.start_polling()
     server = ThreadingHTTPServer(('127.0.0.1', cfg.port), make_handler(app))
     log.info('pgah-shop on 127.0.0.1:%s open=%s methods=%s momo_endpoint=%s', cfg.port,
              cfg.accepting, ','.join(cfg.methods) or '-', cfg.momo_endpoint)

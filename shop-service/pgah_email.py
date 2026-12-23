@@ -15,6 +15,7 @@ SELLER = {
     'hotline_href': '+84845646648',
 }
 PLAY = 'https://play.google.com/store/apps/details?id=vn.phamgia.autohealth'
+TRACK_URL = 'https://i.ghtk.vn/'   # GHTK public tracking page, + label
 APPSTORE = 'https://apps.apple.com/vn/app/pg-auto-health/id6841978661'
 
 INK = '#0b1220'
@@ -78,6 +79,24 @@ def _shell(preheader, body, base):
 </table></td></tr></table></body></html>"""
 
 
+def _discount(row):
+    keys = row.keys() if hasattr(row, 'keys') else ()
+    return row['discount_amount'] if 'discount_amount' in keys and row['discount_amount'] else 0
+
+
+def _vat_label(row):
+    keys = row.keys() if hasattr(row, 'keys') else ()
+    included = 'vat_included' in keys and row['vat_included']
+    return ('Đã gồm VAT (' if included else 'VAT (') + format(row['vat_rate_bps'] / 100, 'g') + '%)'
+
+
+def _discount_row(row):
+    if not _discount(row):
+        return ''
+    label = 'Giảm giá mã ' + row['kol_code'] + ' (' + format(row['discount_bps'] / 100, 'g') + '%)'
+    return _row(escape(label), '-' + money(row['discount_amount'])) + '\n'
+
+
 def _order_block(row, cfg, base):
     e = escape
     qty = row['qty']
@@ -93,6 +112,7 @@ def _order_block(row, cfg, base):
 </tr></table>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;border-top:1px solid {LINE}">
 {_row('Tạm tính', money(subtotal))}
+{_discount_row(row)}{_row(_vat_label(row), money(row['vat_amount']))}
 {_row('Phí vận chuyển', 'Miễn phí' if not ship else money(ship))}
 <tr><td colspan="2" style="border-top:1px solid {LINE};font-size:0;line-height:0;padding-top:6px">&nbsp;</td></tr>
 {_row('Tổng thanh toán', money(row['amount']), strong=True, color=TEAL, size=20)}
@@ -117,7 +137,10 @@ def _plain(row, cfg, intro, outro):
              f'Thời gian đặt: {when(row["created_at"])}',
              f'Sản phẩm: {cfg.product_name} x{row["qty"]}',
              f'Tạm tính: {money(row["unit_price"] * row["qty"])}',
-             f'Phí vận chuyển: {money(row["shipping_fee"])}',
+             *([f'Giảm giá mã {row["kol_code"]} ({row["discount_bps"] / 100:g}%): -{money(row["discount_amount"])}']
+               if _discount(row) else []),
+             f'{_vat_label(row)}: {money(row["vat_amount"])}',
+             f'Phí vận chuyển: {money(row["shipping_fee"]) if row["shipping_fee"] else "Miễn phí"}',
              f'Tổng thanh toán: {money(row["amount"])}',
              f'Thanh toán: {method_label(row)}, mã giao dịch {row["momo_trans_id"] or "-"}',
              '',
@@ -174,4 +197,28 @@ def shop_email(row, cfg):
 <a href="tel:{e(row['phone'])}" style="display:inline-block;margin-left:8px;padding:12px 20px;border-radius:999px;border:1px solid {LINE};color:{INK};font:600 15px/1 {FONT};text-decoration:none">Gọi khách</a></p>"""
     html = _shell(f'{row["name"]} · {money(row["amount"])} · {address(row)}', body, base)
     text = _plain(row, cfg, 'Có đơn mới đã thanh toán.', f'Danh sách đơn: {base}/api/shop/admin')
+    return subject, text, html
+
+
+def shipped_email(row, cfg):
+    """Tracking code for the buyer: (subject, text, html)."""
+    from urllib.parse import quote
+    e = escape
+    label = row['ship_label']
+    link = TRACK_URL + quote(label, safe='')
+    subject = f'Mã vận đơn của đơn {row["code"]} · PG Auto Health'
+    body = f"""<h1 style="margin:0 0 10px;font:700 26px/1.25 {FONT};color:{INK};letter-spacing:-.01em">{e(row['name'])}, đơn hàng của bạn đã có mã vận đơn</h1>
+<p style="margin:0 0 22px;font:400 15px/1.65 {FONT};color:{MUTE}">Đơn <b style="color:{INK}">{e(row['code'])}</b> được giao qua Giao Hàng Tiết Kiệm. Trạng thái sẽ hiện sau khi đơn vị giao hàng lấy hàng tại shop. Bạn không phải trả thêm tiền khi nhận hàng và được mở xem trước khi nhận.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f9fb;border-radius:14px"><tr><td style="padding:16px 18px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+{_row('Mã vận đơn', e(label), strong=True)}
+{_row('Sản phẩm', f'{e(cfg.product_name)} x{row["qty"]}')}
+{_row('Giao đến', e(address(row)))}
+</table></td></tr></table>
+<p style="margin:26px 0"><a href="{link}" style="display:inline-block;padding:13px 22px;border-radius:999px;background:{TEAL};color:#ffffff;font:600 15px/1 {FONT};text-decoration:none">Theo dõi đơn hàng</a></p>"""
+    html = _shell(f'Mã vận đơn {label}', body, cfg.public_base)
+    text = (f'{row["name"]}, đơn hàng {row["code"]} được giao qua Giao Hàng Tiết Kiệm.\n\n'
+            f'Mã vận đơn: {label}\nTheo dõi: {link}\nGiao đến: {address(row)}\n\n'
+            'Bạn không phải trả thêm tiền khi nhận hàng và được mở xem trước khi nhận.\n\n'
+            f'Hỗ trợ (gọi/Zalo): {SELLER["hotline"]}\n{SELLER["company"]}\n')
     return subject, text, html

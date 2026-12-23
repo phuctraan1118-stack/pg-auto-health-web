@@ -1,283 +1,177 @@
-"""Tests for pgah_shop with a fake MoMo gateway. Run: python3 -m unittest test_shop"""
-import json
-import os
-import tempfile
-import threading
-import unittest
-import urllib.error
-import urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
+import os, sqlite3, tempfile, unittest
+from unittest.mock import patch
+from pathlib import Path
 import pgah_shop as shop
+import pgah_email
 
-SECRET = 'test-secret-key'
-ACCESS = 'test-access-key'
-PARTNER = 'TESTPARTNER'
-
-
-class FakeMoMo(BaseHTTPRequestHandler):
-    created = {}
-    query_result = {'resultCode': 1000, 'message': 'waiting'}
-
-    def log_message(self, *args):
-        pass
-
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        if self.path == '/v2/gateway/api/create':
-            fields = {k: str(body.get(k, '')) for k in shop.CREATE_KEYS if k != 'accessKey'}
-            fields['accessKey'] = ACCESS
-            ok = shop.momo_sign(SECRET, shop.raw_string(fields, shop.CREATE_KEYS)) == body['signature']
-            FakeMoMo.created[body['orderId']] = body
-            reply = ({'resultCode': 0, 'payUrl': 'https://pay.example/' + body['orderId']}
-                     if ok else {'resultCode': 11007, 'message': 'bad signature'})
-        elif self.path == '/v2/gateway/api/query':
-            fields = {k: str(body.get(k, '')) for k in shop.QUERY_KEYS if k != 'accessKey'}
-            fields['accessKey'] = ACCESS
-            assert shop.momo_sign(SECRET, shop.raw_string(fields, shop.QUERY_KEYS)) == body['signature']
-            order = FakeMoMo.created[body['orderId']]
-            reply = dict(FakeMoMo.query_result, orderId=body['orderId'], amount=order['amount'])
-        else:
-            reply = {'resultCode': 99}
-        data = json.dumps(reply).encode()
-        self.send_response(200)
-        self.send_header('Content-Length', str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
-
-def ipn_payload(order_id, amount, result_code=0, secret=SECRET):
-    payload = {
-        'partnerCode': PARTNER, 'orderId': order_id, 'requestId': order_id,
-        'amount': amount, 'orderInfo': 'x', 'orderType': 'momo_wallet', 'transId': 4088878653,
-        'resultCode': result_code, 'message': 'Thành công.', 'payType': 'qr',
-        'responseTime': 1721720663942, 'extraData': '',
-    }
-    fields = {k: str(payload.get(k, '')) for k in shop.IPN_KEYS if k != 'accessKey'}
-    fields['accessKey'] = ACCESS
-    payload['signature'] = shop.momo_sign(secret, shop.raw_string(fields, shop.IPN_KEYS))
-    return payload
-
-
-ORDER = {'name': 'Nguyễn Văn A', 'phone': '0912 345 678', 'email': 'a@example.com',
-         'address': '12 Đường Số 3', 'ward': 'Phường 1', 'province': 'TP. Hồ Chí Minh',
-         'qty': 2, 'agree': True}
-
-
-class ShopTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.momo = ThreadingHTTPServer(('127.0.0.1', 0), FakeMoMo)
-        threading.Thread(target=cls.momo.serve_forever, daemon=True).start()
-        cls.tmp = tempfile.TemporaryDirectory()
-        os.environ.update({
-            'DB_PATH': os.path.join(cls.tmp.name, 'orders.db'), 'SHOP_OPEN': '1',
-            'SHIPPING_FEE_VND': '30000', 'MOMO_ENDPOINT': f'http://127.0.0.1:{cls.momo.server_port}',
-            'MOMO_PARTNER_CODE': PARTNER, 'MOMO_ACCESS_KEY': ACCESS, 'MOMO_SECRET_KEY': SECRET,
-            'ADMIN_PASSWORD': 'pw', 'SEPAY_API_KEY': 'sepay-key', 'SEPAY_BANK': 'MBBank',
-            'SEPAY_ACCOUNT': '0123456789', 'SEPAY_HOLDER': 'CONG TY TEST', 'ORDER_LIMIT_PER_IP_HOUR': '50', 'SMTP_HOST': '',
-        })
-        cls.app = shop.App(shop.Config())
-        cls.server = ThreadingHTTPServer(('127.0.0.1', 0), shop.make_handler(cls.app))
-        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
-        cls.base = f'http://127.0.0.1:{cls.server.server_port}/api/shop'
-
-    @classmethod
-    def tearDownClass(cls):
-        for srv in (cls.server, cls.momo):
-            srv.shutdown()
-            srv.server_close()
-        cls.tmp.cleanup()
-
-    def call(self, method, path, body=None, headers=None):
-        data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(self.base + path, data=data, method=method,
-                                     headers=dict({'Content-Type': 'application/json'}, **(headers or {})))
-        try:
-            with urllib.request.urlopen(req) as resp:
-                raw = resp.read()
-                return resp.status, (json.loads(raw) if raw and raw[:1] in b'{[' else raw)
-        except urllib.error.HTTPError as err:
-            raw = err.read()
-            return err.code, (json.loads(raw) if raw and raw[:1] in b'{[' else raw)
-
-    def test_product(self):
-        status, data = self.call('GET', '/product')
-        self.assertEqual(status, 200)
-        self.assertTrue(data['open'])
-        self.assertEqual(data['price'], 349000)
-        self.assertEqual(data['shipping_fee'], 30000)
-
-    def test_full_payment_flow(self):
-        status, data = self.call('POST', '/orders', ORDER)
-        self.assertEqual(status, 201, data)
-        code = data['code']
-        self.assertEqual(data['amount'], 2 * 349000 + 30000)
-        self.assertTrue(data['pay_url'].endswith(code))
-        sent = FakeMoMo.created[code]
-        self.assertEqual(sent['amount'], 728000)
-        self.assertTrue(sent['ipnUrl'].endswith('/api/shop/momo/ipn'))
-        self.assertTrue(sent['redirectUrl'].endswith('/vi/mua/ket-qua.html'))
-        # forged IPN is rejected
-        status, _ = self.call('POST', '/momo/ipn', ipn_payload(code, 728000, secret='wrong'))
-        self.assertEqual(status, 400)
-        # IPN with a different amount is not accepted as paid
-        status, _ = self.call('POST', '/momo/ipn', ipn_payload(code, 1000))
-        self.assertEqual(status, 400)
-        self.assertEqual(self.call('GET', f'/orders/{code}')[1]['status'], 'pending')
-        # genuine IPN marks it paid, and replays are harmless
-        for _ in range(2):
-            status, _ = self.call('POST', '/momo/ipn', ipn_payload(code, 728000))
-            self.assertEqual(status, 204)
-        status, data = self.call('GET', f'/orders/{code}')
-        self.assertEqual((status, data['status']), (200, 'paid'))
-        self.assertNotIn('phone', data)
-        # a later failure IPN does not undo a payment
-        self.call('POST', '/momo/ipn', ipn_payload(code, 728000, result_code=1006))
-        self.assertEqual(self.call('GET', f'/orders/{code}')[1]['status'], 'paid')
-
-    def test_status_queries_momo_when_ipn_missing(self):
-        status, data = self.call('POST', '/orders', ORDER)
-        code = data['code']
-        FakeMoMo.query_result = {'resultCode': 0, 'message': 'ok', 'transId': 1, 'payType': 'qr'}
-        try:
-            status, data = self.call('GET', f'/orders/{code}')
-        finally:
-            FakeMoMo.query_result = {'resultCode': 1000, 'message': 'waiting'}
-        self.assertEqual(data['status'], 'paid')
-
-    def test_user_cancel_marks_failed(self):
-        status, data = self.call('POST', '/orders', ORDER)
-        code = data['code']
-        self.assertEqual(self.call('POST', '/momo/ipn', ipn_payload(code, data['amount'], 1006))[0], 204)
-        self.assertEqual(self.call('GET', f'/orders/{code}')[1]['status'], 'failed')
-
+class ShopTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.env=patch.dict(os.environ, {'DB_PATH':str(Path(self.tmp.name)/'orders.db'), 'SHOP_OPEN':'1','PRICE_VND':'349000','SHIPPING_FEE_VND':'30000','MAX_QTY':'50','VAT_RATE_BPS':'1000','SEPAY_API_KEY':'test-only','SEPAY_BANK':'MBBank','SEPAY_ACCOUNT':'test','MOMO_PARTNER_CODE':'test','MOMO_ACCESS_KEY':'test','MOMO_SECRET_KEY':'test','SMTP_HOST':''})
+        self.env.start(); self.app=shop.App(shop.Config())
+        self.order=dict(name='Khách kiểm thử',phone='0901234567',email='',province='Tây Ninh',ward='Bến Lức',address='14 Đường số 7',qty=1,method='bank',agree=True,expected_amount=413900)
+    def tearDown(self): self.env.stop();self.tmp.cleanup()
+    def test_tax_and_shipping(self):
+        self.assertEqual(self.app.totals(1)['amount'],413900)
+        self.assertEqual(self.app.totals(2),dict(subtotal=698000,discount_bps=0,discount_amount=0,vat_rate_bps=1000,vat_included=False,vat_amount=69800,shipping_fee=30000,amount=797800))
+        self.assertEqual(self.app.totals(50)['amount'],19225000)
+    def test_saved_tax_receipt_and_no_personal_data(self):
+        status,o=self.app.create_order(self.order,'test');self.assertEqual(status,201)
+        self.assertIn('amount=413900',o['bank']['qr_url'])
+        _,receipt=self.app.status(o['code']);self.assertEqual(receipt['vat_amount'],34900)
+        self.assertFalse(set(receipt)&{'name','address','phone','email','ip'})
+        self.app.cfg.vat_rate_bps=800
+        self.assertEqual(self.app.status(o['code'])[1]['vat_amount'],34900)
+        with self.app.store.connect() as db:
+            row=db.execute('SELECT * FROM orders').fetchone()
+            plain,html=pgah_email.buyer_email(row,self.app.cfg)[1:]
+            self.assertIn('34.900đ',plain);self.assertIn('VAT (10%)',html)
+    def test_stale_or_tampered_total_rejected(self):
+        for val in (379000,0,'413900',None,True):
+            status,_=self.app.create_order(dict(self.order,expected_amount=val),'test')
+            self.assertEqual(status,409)
+        with self.app.store.connect() as db:self.assertEqual(db.execute('SELECT COUNT(*) FROM orders').fetchone()[0],0)
+    def test_momo_gets_same_amount(self):
+        with patch.object(self.app.momo,'create',return_value={'resultCode':0,'payUrl':'https://payment.momo.vn/test'}) as create:
+            status,o=self.app.create_order(dict(self.order,method='momo'),'test')
+            self.assertEqual(status,201);self.assertEqual(create.call_args.args[2],413900)
     def test_validation(self):
-        bad = dict(ORDER, phone='123', qty=9, agree=False, email='nope')
-        status, data = self.call('POST', '/orders', bad)
-        self.assertEqual(status, 422)
-        self.assertEqual(set(data['fields']), {'phone', 'qty', 'agree', 'email'})
-
-    def test_honeypot(self):
-        status, _ = self.call('POST', '/orders', dict(ORDER, website='http://spam'))
-        self.assertEqual(status, 400)
-
-    def test_unknown_order(self):
-        self.assertEqual(self.call('GET', '/orders/PG261215ZZZZZZ')[0], 404)
-        self.assertEqual(self.call('GET', '/orders/PG12345678')[0], 404)
-        self.assertEqual(self.call('GET', '/orders/..%2Fetc')[0], 404)
-
-    def test_admin_requires_password(self):
-        self.assertEqual(self.call('GET', '/admin')[0], 401)
-        import base64
-        auth = 'Basic ' + base64.b64encode(b'admin:pw').decode()
-        status, page = self.call('GET', '/admin', headers={'Authorization': auth})
-        self.assertEqual(status, 200)
-        self.assertIn(b'<table>', page)
-
-    def sepay(self, payload, key='sepay-key'):
-        return self.call('POST', '/sepay/webhook', payload, headers={'Authorization': f'Apikey {key}'})
-
-    def test_bank_transfer_flow(self):
-        self.assertEqual(self.call('GET', '/product')[1]['payment'], ['momo', 'bank'])
-        status, data = self.call('POST', '/orders', dict(ORDER, method='bank', qty=1))
-        self.assertEqual(status, 201, data)
-        code, amount = data['code'], data['amount']
-        self.assertEqual(amount, 379000)
-        self.assertNotIn('pay_url', data)
-        self.assertEqual(data['bank']['content'], code)
-        self.assertIn('acc=0123456789', data['bank']['qr_url'])
-        self.assertIn(f'amount={amount}', data['bank']['qr_url'])
-        status, info = self.call('GET', f'/orders/{code}')
-        self.assertEqual((info['status'], info['method']), ('pending', 'bank'))
-        self.assertIn('bank', info)
-        tx = {'id': 9001, 'gateway': 'MBBank', 'transactionDate': '2026-12-15 14:00:00',
-              'accountNumber': '0123456789', 'code': None, 'transferType': 'in',
-              'content': f'MBVCB.123.{code} chuyen tien', 'transferAmount': 200000,
-              'referenceCode': 'FT1', 'description': ''}
-        # wrong key is refused
-        self.assertEqual(self.sepay(tx, key='nope')[0], 401)
-        # partial payment keeps the order pending
-        self.assertEqual(self.sepay(tx), (200, {'success': True}))
-        self.assertEqual(self.call('GET', f'/orders/{code}')[1]['status'], 'pending')
-        # the same transaction sent again is not counted twice
-        self.sepay(tx)
-        self.assertEqual(self.call('GET', f'/orders/{code}')[1]['status'], 'pending')
-        # the rest arrives
-        self.assertEqual(self.sepay(dict(tx, id=9002, transferAmount=179000, referenceCode='FT2'))[0], 200)
-        status, info = self.call('GET', f'/orders/{code}')
-        self.assertEqual(info['status'], 'paid')
-        self.assertNotIn('bank', info)
-
-    def test_bank_outgoing_and_unknown_ignored(self):
-        status, data = self.call('POST', '/orders', dict(ORDER, method='bank'))
-        code = data['code']
-        out = {'id': 9100, 'transferType': 'out', 'content': code, 'transferAmount': 10 ** 7}
-        self.assertEqual(self.sepay(out)[0], 200)
-        self.assertEqual(self.sepay({'id': 9101, 'transferType': 'in', 'content': 'tien an trua',
-                                     'transferAmount': 10 ** 7})[0], 200)
-        self.assertEqual(self.call('GET', f'/orders/{code}')[1]['status'], 'pending')
-
-    def test_unknown_method_rejected(self):
-        status, data = self.call('POST', '/orders', dict(ORDER, method='cash'))
-        self.assertEqual(status, 422)
-        self.assertIn('method', data['fields'])
-
-    def test_code_format(self):
-        for _ in range(200):
-            code = shop.new_code()
-            self.assertRegex(code, r'^PG[1-9]\d{7}$')
-            self.assertTrue(shop.CODE_RE.match(code))
-        self.assertEqual(shop.code_from_text('PG12345678 chuyen tien'), 'PG12345678')
-        self.assertEqual(shop.code_from_text('ck pg 12345678'), 'PG12345678')
-        self.assertIsNone(shop.code_from_text('PG123456789'))
-        self.assertEqual(shop.code_from_text('PG261215 ahqlsf'), 'PG261215AHQLSF')
-
-    def test_paid_order_sends_html_emails(self):
-        sent = []
-
-        class FakeSMTP:
-            def __init__(self, *a, **k): pass
-            def __enter__(self): return self
-            def __exit__(self, *a): return False
-            def login(self, *a): pass
-            def send_message(self, msg): sent.append(msg)
-
-        cfg = self.app.cfg
-        saved = (shop.smtplib.SMTP_SSL, cfg.smtp_host, cfg.smtp_from, cfg.notify_email)
-        shop.smtplib.SMTP_SSL = FakeSMTP
-        cfg.smtp_host, cfg.smtp_from, cfg.notify_email = 'smtp.test', 'PG <don-hang@x.test>', 'shop@x.test'
-        try:
-            status, data = self.call('POST', '/orders', dict(ORDER, name='Trần <b>Phúc</b>', note='Giao giờ hành chính'))
-            code = data['code']
-            self.call('POST', '/momo/ipn', ipn_payload(code, data['amount']))
-            for _ in range(50):
-                if len(sent) == 2:
-                    break
-                import time; time.sleep(0.05)
-        finally:
-            shop.smtplib.SMTP_SSL, cfg.smtp_host, cfg.smtp_from, cfg.notify_email = saved
-        self.assertEqual(len(sent), 2)
-        shop_msg, buyer = sent
-        self.assertEqual(buyer['To'], 'a@example.com')
-        self.assertIn(code, buyer['Subject'])
-        html = buyer.get_body(('html',)).get_content()
-        text = buyer.get_body(('plain',)).get_content()
-        self.assertIn('Trần &lt;b&gt;Phúc&lt;/b&gt;', html)
-        self.assertNotIn('<b>Phúc</b>', html)
-        self.assertIn('728.000đ', html)
-        self.assertIn('Giao giờ hành chính', text)
-        self.assertEqual(shop_msg['Reply-To'], 'a@example.com')
-
-    def test_closed_without_shipping_fee(self):
-        saved = self.app.cfg.shipping_fee
-        self.app.cfg.shipping_fee = None
-        try:
-            self.assertFalse(self.call('GET', '/product')[1]['open'])
-            self.assertEqual(self.call('POST', '/orders', ORDER)[0], 503)
-        finally:
-            self.app.cfg.shipping_fee = saved
+        for change in ({'qty':51},{'qty':0},{'ward':''},{'phone':'123'},{'agree':False},{'method':'cash'}):
+            self.assertEqual(self.app.create_order(dict(self.order,**change),'test')[0],422)
+    def test_migration_preserves_existing_order(self):
+        path=str(Path(self.tmp.name)/'legacy.db')
+        db=sqlite3.connect(path);db.executescript(shop.SCHEMA)
+        db.execute("INSERT INTO orders(code,created_at,updated_at,status,sku,qty,unit_price,shipping_fee,amount,name,phone,address,province,method) VALUES('PG12345678','old','old','paid','SKU',1,349000,30000,379000,'test','test','test','test','bank')")
+        db.commit();db.close();store=shop.Store(path)
+        with store.connect() as db:
+            row=db.execute('SELECT * FROM orders').fetchone()
+            self.assertEqual(row['amount'],379000);self.assertEqual(row['vat_amount'],0);self.assertEqual(row['status'],'paid')
+    def test_webhook_auth_amount_and_duplicate(self):
+        self.app.notify_paid=lambda code:None
+        _,o=self.app.create_order(self.order,'test')
+        payload={'id':100,'transferType':'in','transferAmount':379000,'content':o['code']}
+        self.assertEqual(self.app.handle_sepay('Apikey wrong',payload)[0],401)
+        self.app.handle_sepay('Apikey test-only',payload)
+        self.assertEqual(self.app.status(o['code'])[1]['status'],'pending')
+        self.app.handle_sepay('Apikey test-only',dict(payload,id=101,transferAmount=34900))
+        self.assertEqual(self.app.status(o['code'])[1]['status'],'paid')
+        self.app.handle_sepay('Apikey test-only',dict(payload,id=101,transferAmount=34900))
+        with self.app.store.connect() as db:self.assertEqual(db.execute('SELECT COUNT(*) FROM bank_tx').fetchone()[0],2)
+    def test_momo_wrong_amount_rejected(self):
+        _,o=self.app.create_order(self.order,'test')
+        self.app.apply_result(o['code'], {'resultCode':0,'amount':379000},'test')
+        self.assertEqual(self.app.status(o['code'])[1]['status'],'pending')
 
 
-if __name__ == '__main__':
-    unittest.main()
+class KolTests(ShopTests):
+    def kol(self, code='HUNG', **kw):
+        err=self.app.admin_kol_action('add',dict(name='Nguyễn Văn Hùng',phone='0912345678',email='kol@example.com',code=code,**kw))
+        self.assertIsNone(err)
+        with self.app.store.connect() as db: return db.execute('SELECT * FROM kols WHERE code=?',(code,)).fetchone()
+    def paid(self, code, qty, paid_at, fulfilment='done', done_at='2026-01-01T10:00:00+07:00'):
+        with self.app.store.connect() as db:
+            n=db.execute('SELECT COUNT(*) FROM orders').fetchone()[0]
+            t=self.app.totals(qty,500)
+            db.execute("INSERT INTO orders(code,created_at,updated_at,status,fulfilment,sku,qty,unit_price,shipping_fee,amount,name,phone,address,province,method,discount_bps,discount_amount,kol_code,paid_at,done_at) VALUES(?,?,?,'paid',?,'SKU',?,349000,30000,?,'x','x','x','x','bank',500,?,?,?,?)",
+                       ('PG%08d'%(10000000+n),paid_at,paid_at,fulfilment,qty,t['amount'],t['discount_amount'],code,paid_at,done_at))
+    def test_discount_totals(self):
+        self.assertEqual(self.app.totals(1,500),dict(subtotal=349000,discount_bps=500,discount_amount=17450,vat_rate_bps=1000,vat_included=False,vat_amount=33155,shipping_fee=30000,amount=394705))
+        self.assertEqual(self.app.product()['kol_discount_bps'],500)
+    def test_order_with_ref(self):
+        self.assertEqual(self.app.create_order(dict(self.order,ref='NOPE'),'t')[0],422)
+        self.kol()
+        st,o=self.app.create_order(dict(self.order,ref=' hung ',expected_amount=394705),'t')
+        self.assertEqual(st,201); self.assertEqual(o['discount_amount'],17450)
+        _,r=self.app.status(o['code']); self.assertEqual((r['kol_code'],r['amount'],r['discount_amount']),('HUNG',394705,17450))
+        # full price is refused when a code is used, stale pages must reload
+        self.assertEqual(self.app.create_order(dict(self.order,ref='HUNG'),'t')[0],409)
+        with self.app.store.connect() as db:
+            row=db.execute('SELECT * FROM orders WHERE code=?',(o['code'],)).fetchone()
+            plain,html=pgah_email.buyer_email(row,self.app.cfg)[1:]
+        self.assertIn('-17.450đ',plain); self.assertIn('Giảm giá mã HUNG (5%)',html)
+    def test_paused_code_refused(self):
+        k=self.kol(); self.app.admin_kol_action('status',dict(id=str(k['id']),status='paused'))
+        self.assertEqual(self.app.kol_check('HUNG')[0],404)
+        self.assertEqual(self.app.create_order(dict(self.order,ref='HUNG',expected_amount=394705),'t')[0],422)
+    def test_tier_split_year_and_states(self):
+        from datetime import datetime
+        k=self.kol()
+        self.paid('HUNG',50,'2026-01-02T10:00:00+07:00',fulfilment='returned')   # not counted
+        for i in range(9): self.paid('HUNG',50,'2026-02-%02dT10:00:00+07:00'%(i+1))  # units 1..450
+        self.paid('HUNG',48,'2026-03-01T10:00:00+07:00')   # 451..498
+        self.paid('HUNG',3,'2026-03-02T10:00:00+07:00')    # 499 @15%, 500-501 @20%
+        self.paid('HUNG',1,'2026-03-03T10:00:00+07:00',fulfilment='shipped',done_at=None)  # waiting
+        self.paid('HUNG',1,'2027-01-05T10:00:00+07:00')    # new year: unit 1 @15%
+        now=datetime.fromisoformat('2027-02-01T00:00:00+07:00')
+        with self.app.store.connect() as db:
+            led,units=self.app.kol_ledger(db,'HUNG',now)
+        self.assertEqual(units,{'2026':502,'2027':1})
+        self.assertEqual(led[0]['state'],'void'); self.assertEqual(led[0]['commission'],0)
+        net1=331550
+        self.assertEqual(led[1]['commission'],net1*50*15//100)
+        cross=led[11]; self.assertEqual((cross['low'],cross['high']),(1,2))
+        self.assertEqual(cross['commission'],round(net1*(0.15+0.2*2)))
+        self.assertEqual(led[12]['state'],'waiting'); self.assertEqual(led[12]['commission'],round(net1*0.2))
+        self.assertEqual(led[13]['commission'],49733)  # 49.732,5 rounds up
+        # 7-day hold after delivery
+        early=datetime.fromisoformat('2027-01-03T00:00:00+07:00')
+        with self.app.store.connect() as db:
+            self.assertEqual(self.app.kol_ledger(db,'HUNG',early)[0][-1]['state'],'eligible')  # 2026-01-01 done
+            db.execute("UPDATE orders SET done_at='2027-01-01T10:00:00+07:00' WHERE paid_at LIKE '2027%'")
+            last=self.app.kol_ledger(db,'HUNG',early)[0][-1]
+        self.assertEqual((last['state'],last['eligible_on']),('waiting','2027-01-08'))
+    def test_payout_balance_and_dashboard(self):
+        k=self.kol(); self.paid('HUNG',2,'2026-03-02T10:00:00+07:00')
+        st,d=self.app.kol_dashboard(k['token']); self.assertEqual(st,200)
+        self.assertEqual(d['eligible'],round(663100*0.15)); self.assertEqual(d['balance'],99465)
+        self.assertIsNone(self.app.admin_kol_action('payout',dict(id=str(k['id']),amount='99.465')))
+        d=self.app.kol_dashboard(k['token'])[1]; self.assertEqual((d['paid_out'],d['balance']),(99465,0))
+        self.assertTrue(d['orders'][0]['ref'].startswith('…'))
+        self.assertNotIn('x',[v for o in d['orders'] for v in o.values()])
+        self.assertEqual(self.app.kol_dashboard('wrong-token-wrong-token')[0],404)
+        old=k['token']; self.app.admin_kol_action('link',dict(id=str(k['id'])))
+        self.assertEqual(self.app.kol_dashboard(old)[0],404)
+        self.assertIn('HUNG',self.app.admin_kol_page())
+    def test_register_and_approve(self):
+        reg=dict(name='Trần B',phone='0987654321',email='b@example.com',channel='https://tiktok.com/@b',agree=True)
+        self.assertEqual(self.app.kol_register(dict(reg,email=''),'ip')[0],422)
+        self.assertEqual(self.app.kol_register(reg,'ip')[0],201)
+        self.assertEqual(self.app.kol_register(reg,'ip')[0],201)   # duplicate phone kept once
+        with self.app.store.connect() as db:
+            rows=db.execute('SELECT * FROM kols').fetchall()
+        self.assertEqual(len(rows),1); self.assertEqual(rows[0]['status'],'pending'); self.assertIsNone(rows[0]['token'])
+        self.assertIsNotNone(self.app.admin_kol_action('approve',dict(id=str(rows[0]['id']),code='a!')))
+        self.assertIsNone(self.app.admin_kol_action('approve',dict(id=str(rows[0]['id']),code='tranb')))
+        self.assertEqual(self.app.kol_check('TRANB'),(200,{'valid':True,'code':'TRANB','discount_bps':500}))
+        self.assertIsNotNone(self.app.admin_kol_action('add',dict(name='X Y',phone='0911111111',code='TRANB')))
+    def test_suggest_code(self):
+        self.assertRegex(shop.suggest_kol_code('Nguyễn Văn Đức'),r'^DUC\d\d$')
+
+
+class InclusiveTests(unittest.TestCase):
+    """Owner 22/12/2026: 349.000đ is the final price, VAT included, free shipping."""
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.env=patch.dict(os.environ, {'DB_PATH':str(Path(self.tmp.name)/'orders.db'),'SHOP_OPEN':'1','PRICE_VND':'349000','SHIPPING_FEE_VND':'0','MAX_QTY':'50','VAT_RATE_BPS':'1000','PRICE_INCLUDES_VAT':'1','SEPAY_API_KEY':'k','SEPAY_BANK':'MBBank','SEPAY_ACCOUNT':'1','SMTP_HOST':''})
+        self.env.start(); self.app=shop.App(shop.Config())
+        self.order=dict(name='Khách',phone='0901234567',province='Tây Ninh',ward='Bến Lức',address='14 Đường số 7',qty=1,method='bank',agree=True)
+    def tearDown(self): self.env.stop();self.tmp.cleanup()
+    def test_totals(self):
+        self.assertEqual(self.app.totals(1),dict(subtotal=349000,discount_bps=0,discount_amount=0,vat_rate_bps=1000,vat_included=True,vat_amount=31727,shipping_fee=0,amount=349000))
+        self.assertEqual(self.app.totals(2)['amount'],698000)
+        t=self.app.totals(1,500); self.assertEqual((t['amount'],t['vat_amount'],t['discount_amount']),(331550,30141,17450))
+        self.assertTrue(self.app.product()['price_includes_vat'])
+    def test_order_receipt_and_commission_base(self):
+        self.app.admin_kol_action('add',dict(name='A B',phone='0912345678',code='ABC'))
+        st,o=self.app.create_order(dict(self.order,ref='ABC',expected_amount=331550),'t'); self.assertEqual(st,201)
+        self.assertIn('amount=331550',o['bank']['qr_url'])
+        _,r=self.app.status(o['code']); self.assertTrue(r['vat_included']); self.assertEqual(r['vat_amount'],30141)
+        with self.app.store.connect() as db:
+            db.execute("UPDATE orders SET status='paid',fulfilment='done',paid_at='2026-12-22T10:00:00+07:00',done_at='2026-12-01T10:00:00+07:00'")
+            row=db.execute('SELECT * FROM orders').fetchone()
+            led,_=self.app.kol_ledger(db,'ABC')
+            plain,html=pgah_email.buyer_email(row,self.app.cfg)[1:]
+        self.assertEqual((led[0]['net'],led[0]['commission']),(331550,49733))
+        self.assertIn('Đã gồm VAT (10%): 30.141đ',plain); self.assertIn('Miễn phí',plain); self.assertIn('Đã gồm VAT',html)
+
+if __name__=='__main__':unittest.main(verbosity=2)

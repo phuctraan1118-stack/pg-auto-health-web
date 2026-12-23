@@ -14,12 +14,14 @@ import ssl
 from datetime import datetime
 from urllib.parse import quote, urlencode, urlsplit
 
+import pgah_pages
 from pgah_admin import ADMIN, VN, money, when
 from pgah_icons import icon
 
 log = logging.getLogger('pgah-shop.users')
 USERS = ADMIN + '/users'
 TIMEOUT = 8
+API_PAGE = 50                               # PAGE_SIZE of the API, a multiple of pgah_pages.SIZE
 MAX_ANSWER = 4 * 1024 * 1024
 TABS = (('', 'Tất cả', 'all'), ('trial', 'Dùng thử', 'trial'), ('pro', 'Đang có PRO', 'pro'),
         ('expired', 'Hết hạn', 'expired'), ('locked', 'Đã khóa', 'locked'))
@@ -161,18 +163,27 @@ class UsersMixin:
             return str(exc)
         return DONE[action]
 
+    def _users_page_of(self, q, tab, page):
+        """The app's API answers in larger pages of its own; one of ours is a part of one of those."""
+        while True:
+            first = (page - 1) * pgah_pages.SIZE
+            data = call(self.cfg, '?' + urlencode({'q': q, 'tab': tab, 'page': first // API_PAGE}))
+            if page <= pgah_pages.last_page(data['found']):
+                data['users'] = data['users'][first % API_PAGE:first % API_PAGE + pgah_pages.SIZE]
+                return data, page
+            page = pgah_pages.last_page(data['found'])
+
     def admin_users_page(self, query):
         e = html.escape
         q = (query.get('q') or '').strip()[:80]
         tab = query.get('tab') if query.get('tab') in [t[0] for t in TABS] else ''
-        page = query.get('page', '')
-        page = int(page) if page.isascii() and page.isdigit() and len(page) < 5 else 0
-        where = {k: v for k, v in (('q', q), ('tab', tab), ('page', str(page) if page else '')) if v}
+        page = pgah_pages.asked(query) or 1
+        where = {k: v for k, v in (('q', q), ('tab', tab), ('page', str(page) if page > 1 else '')) if v}
         link = lambda **more: USERS + '?' + e(urlencode({**where, **more}))
         data, user, errors = None, None, []
         if self.cfg.app_api_ready:
             try:
-                data = call(self.cfg, '?' + urlencode({'q': q, 'tab': tab, 'page': page}))
+                data, page = self._users_page_of(q, tab, page)
                 if query.get('open'):
                     user = call(self.cfg, '/' + quote(query['open'][:128], safe=''))
             except AppApiError as exc:
@@ -191,7 +202,7 @@ class UsersMixin:
             out.append('<div class="tabs">' + ''.join(
                 f'<a{" class=on" if key == tab and not q else ""} href="{USERS}{"?tab=" + key if key else ""}"><b>{data["counts"][count]}</b>{label}</a>'
                 for key, label, count in TABS) + '</div>')
-            out.append(f'<div class="split"><section class="list">{self._users_table(data, user, link)}{self._users_pages(data, link)}</section>'
+            out.append(f'<div class="split"><section class="list">{self._users_table(data, user, link)}{pgah_pages.bar(page, data["found"], "người", lambda n: USERS + "?" + urlencode({**where, "page": n}))}</section>'
                        + (self._user_panel(user, where, link) if user else '') + '</div>')
         return self._shell('Người dùng app PG Auto Health', ''.join(out), 0, 'users')
 
@@ -208,14 +219,6 @@ class UsersMixin:
                         f'<td>{e(_at(u["lastSeen"]))}</td><td class="state"><span class="tag {tone}">{e(pill)}</span><small>{e(note)}</small></td></tr>')
         return ('<table class="users"><thead><tr><th>Người dùng</th><th>Thiết bị</th><th>Dùng gần nhất</th><th>Gói</th></tr></thead><tbody>'
                 + ''.join(rows) + '</tbody></table>')
-
-    def _users_pages(self, data, link):
-        first, size = data['page'] * data['pageSize'], len(data['users'])
-        if data['found'] <= data['pageSize'] and not data['page']:
-            return ''
-        back = f'<a class="btn soft" href="{link(page=data["page"] - 1)}">Trang trước</a>' if data['page'] else ''
-        more = f'<a class="btn soft" href="{link(page=data["page"] + 1)}">Trang sau</a>' if first + size < data['found'] else ''
-        return f'<div class="bulk"><span>{first + 1 if size else 0} đến {first + size} trong {data["found"]} người</span><span class="acts">{back}{more}</span></div>'
 
     def _user_panel(self, u, where, link):
         e = html.escape

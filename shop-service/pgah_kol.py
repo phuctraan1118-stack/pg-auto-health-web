@@ -7,6 +7,7 @@ import re
 from datetime import datetime
 from urllib.parse import urlencode
 
+import pgah_pages
 from pgah_admin import ADMIN, VN, money, when
 from pgah_icons import icon
 from pgah_bank import ACCOUNT_RE, BANKS, known_bank
@@ -89,10 +90,12 @@ class KolAdminMixin:
                    f'href="{ADMIN}/kol?tab={k}"><b>{len(groups[k])}</b>{label}</a>' for k, label in TABS) + '</div>']
         if query.get('msg'):
             out.append(f'<div class="msg" role="status">{e(query["msg"][:300])}</div>')
-        rows = ''.join(self._kol_row(k, s, tab, opened is not None and k['id'] == opened[0]['id']) for k, s in groups[tab])
+        shown, page = pgah_pages.cut(groups[tab], query, opened and (lambda x: x[0]['id'] == opened[0]['id']))
+        rows = ''.join(self._kol_row(k, s, tab, page, opened is not None and k['id'] == opened[0]['id']) for k, s in shown)
         table = ('<table><thead><tr><th>KOL</th><th class="num">Đã bán</th><th class="num">Đang chờ</th><th class="num">Cần trả</th><th class="end"></th></tr>'
                  f'</thead><tbody>{rows}</tbody></table>' if rows else '<p class="empty">Không có KOL nào ở mục này.</p>')
-        side = self._kol_panel(*opened, payouts, tab, today) if opened else self._kol_add() if query.get('new') else ''
+        table += pgah_pages.bar(page, len(groups[tab]), 'KOL', lambda n: f'{ADMIN}/kol?tab={tab}&page={n}')
+        side = self._kol_panel(*opened, payouts, tab, page, today) if opened else self._kol_add() if query.get('new') else ''
         out.append(f'<div class="split"><section class="list">{table}</section>{side}</div>')
         if groups['rejected']:
             out.append(f'<p class="more"><a href="{ADMIN}/kol?tab=rejected">Đã từ chối ({len(groups["rejected"])})</a></p>')
@@ -103,9 +106,9 @@ class KolAdminMixin:
                    'Đơn hủy hoặc trả hàng không tính.</p></details>')
         return self._shell('KOL và hoa hồng', ''.join(out), 0, 'kol')
 
-    def _kol_row(self, k, s, tab, on):
+    def _kol_row(self, k, s, tab, page, on):
         e = html.escape
-        url = f'{ADMIN}/kol?tab={tab}&amp;open={k["id"]}'
+        url = f'{ADMIN}/kol?tab={tab}&amp;page={page}&amp;open={k["id"]}'
         if k['status'] == 'pending':
             step, note = 'Xem và duyệt', 'Đăng ký ' + when(k['created_at'])
         elif s['balance'] > 0:
@@ -119,7 +122,7 @@ class KolAdminMixin:
                 f'<td class="num"><b>{money(max(s["balance"], 0))}</b><small class="m">cần trả</small></td><td class="end">{button}'
                 + (f'<small>{e(note)}</small>' if note else '') + '</td></tr>')
 
-    def _kol_panel(self, k, s, payouts, tab, today):
+    def _kol_panel(self, k, s, payouts, tab, page, today):
         from pgah_shop import suggest_kol_code
         e, c = html.escape, self.cfg
 
@@ -130,7 +133,7 @@ class KolAdminMixin:
         channel = e(k['channel'] or 'chưa có')
         if re.match(r'https?://[^\s]+$', k['channel'] or ''):
             channel = f'<a href="{channel}" target="_blank" rel="noopener noreferrer nofollow">{channel}</a>'
-        out = [f'<div class="top"><h2>{e(k["name"])}</h2><a href="{ADMIN}/kol?tab={e(tab)}" aria-label="Đóng">{icon("close")}</a></div>',
+        out = [f'<div class="top"><h2>{e(k["name"])}</h2><a href="{ADMIN}/kol?tab={e(tab)}&amp;page={page}" aria-label="Đóng">{icon("close")}</a></div>',
                f'<dl class="box"><dt>Trạng thái</dt><dd>{STATE[k["status"]]}</dd>'
                + (f'<dt>Mã</dt><dd><b>{e(k["code"])}</b></dd>' if k['code'] else '')
                + f'<dt>Điện thoại</dt><dd><a href="tel:{e(k["phone"])}">{e(k["phone"])}</a></dd><dt>Email</dt><dd>{e(k["email"] or "chưa có")}</dd>'
@@ -182,7 +185,8 @@ class KolAdminMixin:
             out.append('<details><summary>Đơn dùng mã</summary><ul class="log">' + ''.join(
                 f'<li><a href="{ADMIN}?open={e(i["code"])}">{e(i["code"])}</a>, {i["qty"]} bộ, {money(i["commission"])}<small>'
                 + (label.get(i['state']) or ('Đủ điều kiện ngày ' + '/'.join(reversed(i['eligible_on'].split('-'))) if i.get('eligible_on') else 'Chờ giao xong'))
-                + '</small></li>' for i in list(reversed(s['ledger']))[:30]) + '</ul></details>')
+                + '</small></li>' for i in list(reversed(s['ledger']))[:30])
+                + (f'<li><small>30 đơn gần nhất trong {len(s["ledger"])} đơn.</small></li>' if len(s['ledger']) > 30 else '') + '</ul></details>')
         pause = k['status'] == 'active'
         out.append(form('status', f'<input type="hidden" name="status" value="{"paused" if pause else "active"}">'
                         f'<button class="soft">{"Tạm ngưng mã" if pause else "Mở lại mã"}</button>',

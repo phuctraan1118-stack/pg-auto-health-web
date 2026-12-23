@@ -16,6 +16,7 @@ from urllib.parse import quote, urlencode
 
 import pgah_email
 import pgah_ghtk
+import pgah_pages
 from pgah_icons import icon
 from pgah_ui import CSS, LOGO
 from pgah_ghtk import GhtkError, GhtkUnknown
@@ -509,8 +510,10 @@ class AdminMixin:
                      or (len(digits) >= 4 and digits in r['phone'])]
         else:
             shown = groups.get(tab, [])
-        shown = shown[:200]
         opened = self.order_row(query.get('open', ''))
+        total = len(shown)
+        shown, page = pgah_pages.cut(shown, query, opened is not None and (lambda r: r['code'] == opened['code']))
+        where = {'q': q} if q else {'tab': tab}
         need = count('ship')
         e = html.escape
         head = f'Có {need} đơn cần gửi' if need else 'Không còn đơn nào cần gửi'
@@ -526,12 +529,13 @@ class AdminMixin:
             out.append('<div class="msg note">Chưa nối GHTK, nên nút Tạo vận đơn chưa hiện. '
                        'Vẫn đổi trạng thái đơn bằng tay được.</div>')
         bulk = tab == 'ship' and not q and self.cfg.ghtk_ready
-        table = self._table(shown, tab, q, opened, bulk)
+        table = self._table(shown, {**where, 'page': page}, q, opened, bulk)
         if bulk and shown:
             table = (f'<form method="get" action="{ADMIN}/ship" id="bulk">{table}<div class="bulk"><span id="picked">'
                      'Chọn nhiều đơn để gửi cùng lúc</span><button>Xem phí các đơn đã chọn</button></div></form>')
+        table += pgah_pages.bar(page, total, 'đơn', lambda n: f'{ADMIN}?' + urlencode({**where, 'page': n}))
         out.append(f'<div class="split"><section class="list">{table}</section>'
-                   + (self._panel(opened, query.get('weight')) if opened is not None else '') + '</div>')
+                   + (self._panel(opened, query.get('weight'), f'{ADMIN}?' + urlencode({**where, 'page': page})) if opened is not None else '') + '</div>')
         out.append(self._connection())
         return self._shell('Đơn hàng PG Auto Health', ''.join(out), need + count('trouble'))
 
@@ -583,7 +587,7 @@ class AdminMixin:
         text = pgah_ghtk.STATUS.get(r['ship_status'], 'Đã có vận đơn')
         return f'{text}: {r["ship_reason"]}' if r['ship_reason'] else text
 
-    def _table(self, rows, tab, q, opened, bulk):
+    def _table(self, rows, where, q, opened, bulk):
         e = html.escape
         if not rows:
             return '<p class="empty">' + ('Không tìm thấy đơn nào.' if q else 'Không có đơn nào ở mục này.') + '</p>'
@@ -592,7 +596,7 @@ class AdminMixin:
             button = self._next_step(r)
             code = e(r['code'])
             area = ', '.join(x for x in (r['ward'], r['province']) if x)
-            href = f'{ADMIN}?' + e(urlencode({'q': q, 'open': r['code']} if q else {'tab': tab, 'open': r['code']}))
+            href = f'{ADMIN}?' + e(urlencode({**where, 'open': r['code']}))
             pay = {'bank': 'chuyển khoản', 'momo': 'MoMo'}.get(r['method'], r['method'])
             paid = pay if r['status'] == 'paid' else 'chưa trả tiền'
             pick = (f'<td class="pick"><input type="checkbox" name="code" value="{code}" aria-label="Chọn đơn {code}"></td>'
@@ -612,12 +616,12 @@ class AdminMixin:
         return (f'<form method="post" action="{ADMIN}/ship/{action}"{ask}><input type="hidden" name="code" '
                 f'value="{html.escape(code)}">{inner}<button class="{cls}">{button}</button></form>')
 
-    def _panel(self, r, weight_arg=None):
+    def _panel(self, r, weight_arg=None, back=ADMIN):
         e = html.escape
         code, b = r['code'], bucket(r)
         addr = pgah_email.address(r)
         line = lambda name, text: f'<div>{icon(name, 17)}<span>{text}</span></div>'
-        out = [f'<aside><div class="top"><h2>{e(code)}</h2><a href="{ADMIN}?tab={b}" aria-label="Đóng">{icon("close")}</a></div>'
+        out = [f'<aside><div class="top"><h2>{e(code)}</h2><a href="{e(back)}" aria-label="Đóng">{icon("close")}</a></div>'
                f'<div>{self._tag(r)}</div><div class="who"><strong>{e(r["name"])}</strong>'
                + line('phone', f'<a href="tel:{e(r["phone"])}">{e(r["phone"])}</a>') + line('pin', e(addr))
                + (line('mail', e(r['email'])) if r['email'] else '')

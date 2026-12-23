@@ -29,7 +29,7 @@ class Api(BaseHTTPRequestHandler):
         s = self.server; s.seen.append((self.path, None))
         if self.headers['Authorization'] != 'Bearer ' + KEY: return self.out(401, {'error': {'message': 'ADMIN_KEY_INVALID'}})
         if self.path.startswith('/v1/admin/users?'):
-            return self.out(200, {'counts': {'all': 120, 'trial': 1, 'pro': 0, 'expired': 0, 'locked': 0}, 'newIn7Days': 1, 'seenIn30Days': 1, 'found': 120, 'page': 1, 'pageSize': 50, 'users': [user()]})
+            return self.out(200, {'counts': {'all': 120, 'trial': 1, 'pro': 0, 'expired': 0, 'locked': 0}, 'newIn7Days': 1, 'seenIn30Days': 1, 'found': 120, 'pageSize': 50, 'users': [user(f'u{i}') for i in range(1, 51)]})
         self.out(200, s.detail)
     def do_POST(self):
         s = self.server; s.seen.append((self.path, json.loads(self.rfile.read(int(self.headers['Content-Length'])))))
@@ -53,9 +53,12 @@ class UsersTests(test_login.LoginTests):
     def test_page(self):
         self.sign_in(); st, body, _ = self.call('/admin/users?open=u1&page=1&q=kh%C3%A1ch')
         self.assertEqual(st, 200)
-        for text in ('120 người dùng app', 'Khách &lt;b&gt;1&lt;/b&gt;', 'Dùng thử', '1,2 MB', 'Cần kiểm tra', '449.000đ, gói 12 tháng', 'Tặng 30 ngày PRO', '1 trên 3', 'Trang trước', 'Trang sau', 'tel:0900000001'): self.assertIn(text, body)
+        for text in ('120 người dùng app', 'Khách &lt;b&gt;1&lt;/b&gt;', 'Dùng thử', '1,2 MB', 'Cần kiểm tra', '449.000đ, gói 12 tháng', 'Tặng 30 ngày PRO', '1 trên 3', '1 đến 25 trong 120 người', 'tel:0900000001'): self.assertIn(text, body)
         self.assertNotIn('Khách <b>', body); self.assertNotIn(KEY, body); self.assertIn('q=kh%C3%A1ch', self.api.seen[0][0])
         self.call('/admin/users?open=' + urllib.parse.quote('../x?y', safe='')); self.assertEqual(self.api.seen[-1][0], '/v1/admin/users/..%2Fx%3Fy')
+    def test_paging(self):
+        for page, api, first, text in (('2', 0, 'u26', '26 đến 50'), ('3', 1, 'u1', '51 đến 75'), ('99', 2, 'u1', '101 đến 120')):
+            body = self.app.admin_users_page({'page': page}); self.assertIn(text + ' trong 120 người', body); self.assertIn(f'page={api}', self.api.seen[-1][0]); self.assertEqual(re.search(r'open=(u\d+)', body)[1], first)
     def test_states(self):
         for more, texts, missing in (({'state': 'locked', 'lockedAt': T}, ['Đã khóa', 'Mở khóa tài khoản'], ['Tặng PRO', 'Đăng xuất mọi máy']),
                                      ({'state': 'pro', 'plan': 'pro', 'provider': 'apple', 'product': 'vn.phamgia.autohealth.pro_1m', 'renews': True}, ['PRO 1 tháng', 'App Store', 'tự gia hạn'], ['Tặng PRO']),

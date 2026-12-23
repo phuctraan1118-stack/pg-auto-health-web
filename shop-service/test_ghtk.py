@@ -158,6 +158,16 @@ class GhtkTests(unittest.TestCase):
         for a, b in (('+84 912 345 678', '0912345678'), ('840912345678', '0912345678'), ('0845646648', '0845646648'), ('02723888999', '02723888999')):
             self.assertEqual(pgah_ghtk.clean_order(dict(phone=a, address='', ward=None, province=''))['phone'], b)
         self.assertEqual(pgah_ghtk.ward_guesses('Xuân Lộc')[0], 'Phường Xuân Lộc')
+    def test_link_with_hidden_phone_or_own_code(self):
+        t = dict(label_id='S9.X.8', partner_id='', status='2', modified='2026-12-23 08:00:00', ship_money='31500'); self.fake.tracking['15000888'] = t
+        for tel in ('091***5678', '******5678', '8491****678', '**********', '', '+84 912 345 678'):
+            self.assertTrue(pgah_admin.same_phone(tel, '+84912345678'), tel); self.assertTrue(pgah_admin.same_phone(tel, '0912345678'), tel)
+        for tel in ('098***5678', '091***1111', '******1111', '0912345679'): self.assertFalse(pgah_admin.same_phone(tel, '+84912345678'), tel)
+        c = self.order(phone='+84912345678'); t['customer_tel'] = '091***1111'
+        ok, msg = self.app.ship_link(c, '15000888'); self.assertFalse(ok); self.assertIn('số cuối 111', msg); self.assertIn('số cuối 678', msg)
+        t['partner_id'] = 'PG99999999'; self.assertFalse(self.app.ship_link(c, '15000888')[0])
+        t['partner_id'] = c; self.assertTrue(self.app.ship_link(c, '15000888')[0]); self.assertEqual(self.row(c)['ship_label'], 'S9.X.8')
+        t.update(partner_id='', customer_tel='091***5678', label_id='S9.X.9'); self.assertTrue(self.app.ship_link(self.order(), '15000888')[0])
     def test_pages_without_token(self):
         c = self.order(); self.app.cfg.ghtk_token = ''; page = self.app.admin_orders_page({'open': c})
         self.assertIn('Chưa nối GHTK', page); self.assertNotIn('Xác nhận tạo', page); self.assertIn('Khách &lt;b&gt;', page)

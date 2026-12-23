@@ -98,6 +98,19 @@ def bucket(r):
     return 'dropped'
 
 
+def same_phone(theirs, ours):
+    """Whether GHTK's recipient phone fits ours. GHTK may hide the middle digits ("098***1972"),
+    then only the digits it shows can be compared. Nothing shown means nothing to object to."""
+    def local(text):
+        text = re.sub(r'[^\d*xX]', '', str(text or ''))
+        return re.sub(r'^840?(?=.)', '0', text)
+    theirs, ours = local(theirs), local(ours)
+    if theirs.isdigit() or not theirs:
+        return not theirs or theirs[-9:] == ours[-9:]
+    head, tail = re.match(r'\d*', theirs)[0], re.search(r'\d*$', theirs)[0]
+    return ours.startswith(head) and ours.endswith(tail)
+
+
 class AdminMixin:
     """Needs self.cfg, self.store, self.ghtk and self.deliver_message from App."""
 
@@ -340,9 +353,9 @@ class AdminMixin:
                 return False, f'GHTK không thấy vận đơn này. {exc}'
             except GhtkUnknown:
                 return False, 'GHTK chưa trả lời, thử lại sau.'
-            tel = PHONE_DIGITS.sub('', str(t.get('customer_tel') or ''))
-            if tel and tel[-9:] != PHONE_DIGITS.sub('', r['phone'])[-9:]:
-                return False, 'Vận đơn này có số điện thoại người nhận khác với đơn hàng.'
+            if str(t.get('partner_id') or '').strip() != code and not same_phone(t.get('customer_tel'), r['phone']):
+                return False, (f'Vận đơn này có số điện thoại người nhận khác với đơn hàng: GHTK ghi số cuối '
+                               f'{PHONE_DIGITS.sub("", str(t["customer_tel"]))[-3:]}, đơn {code} có số cuối {r["phone"][-3:]}.')
             label = str(t.get('label_id') or label)
             status, fee = pgah_ghtk.to_int(t.get('status'), 1), pgah_ghtk.to_int(t.get('ship_money'))
         with self.store.connect() as db:

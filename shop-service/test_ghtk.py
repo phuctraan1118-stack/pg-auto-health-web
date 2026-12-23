@@ -1,5 +1,5 @@
 """GHTK shipping and the order admin, against a fake GHTK server."""
-import base64, json, os, tempfile, threading, time, unittest
+import json, os, tempfile, threading, time, unittest
 import urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -172,7 +172,7 @@ class GhtkTests(unittest.TestCase):
     def test_http(self):
         srv = ThreadingHTTPServer(('127.0.0.1', 0), shop.make_handler(self.app)); threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.addCleanup(srv.server_close); self.addCleanup(srv.shutdown); base = f'http://127.0.0.1:{srv.server_port}/api/shop'
-        auth = {'Authorization': 'Basic ' + base64.b64encode(b'admin:pw').decode()}
+        auth = {'Cookie': self.app._open_session(False, 'x').split(';')[0]}
         class Stay(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, *a): return None
         op = urllib.request.build_opener(Stay)
@@ -181,9 +181,9 @@ class GhtkTests(unittest.TestCase):
             except urllib.error.HTTPError as e: r = e
             return r.status, r.read(), r.headers
         a, b = self.order(), self.order()
-        for p in ('/admin', '/admin/ship?code=' + a, '/admin/label/' + a): self.assertEqual(call(p)[0], 401)
+        for p in ('/admin', '/admin/ship?code=' + a, '/admin/label/' + a): self.assertEqual(call(p)[0], 303)
         body = f'code={a}&weight_{a}=400&code={b}&weight_{b}=400'.encode()
-        self.assertEqual(call('/admin/ship/create', body)[0], 401); self.assertEqual(call('/admin/ship/create', body, **auth)[0], 403)
+        self.assertEqual(call('/admin/ship/create', body, Origin='https://pgautohealth.com')[0], 303); self.assertEqual(self.fake.posts, []); self.assertEqual(call('/admin/ship/create', body, **auth)[0], 403)
         self.assertEqual(call('/admin/ship/create', body, Origin='https://evil.example', **auth)[0], 403); self.assertEqual(self.fake.posts, [])
         page = call(f'/admin/ship?code={a}&code={b}', **auth)[1].decode(); self.assertIn('70.000đ', page); self.assertIn('Xác nhận tạo 2 vận đơn', page)
         st, _, h = call('/admin/ship/create', body, Origin='https://pgautohealth.com', **auth); self.assertEqual(st, 303); self.assertIn('tab=label', h['Location'])

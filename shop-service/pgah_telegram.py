@@ -71,6 +71,10 @@ def order_text(row):
 class TelegramMixin:
     """Needs cfg, store and _shell from App."""
 
+    def telegram_text(self, text):
+        c = self.cfg
+        call(c.tg_endpoint, c.tg_token, 'sendMessage', {'chat_id': c.tg_chat, 'text': text})
+
     def telegram_send(self, text, path=''):
         c = self.cfg
         call(c.tg_endpoint, c.tg_token, 'sendMessage', {

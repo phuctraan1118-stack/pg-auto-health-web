@@ -13,13 +13,13 @@ Endpoints
   POST /api/shop/momo/ipn               MoMo server-to-server result (IPN)
   POST /api/shop/sepay/webhook          SePay bank-transfer notification
   POST /api/shop/ghtk/webhook?hash=X    GHTK shipment status
-  GET  /api/shop/admin                  order queues and detail (HTTP Basic auth), see pgah_admin.py
+  GET  /api/shop/admin                  order queues and detail, see pgah_admin.py; sign-in in pgah_login.py
   GET  /api/shop/admin/ship?code=...    review fees of several orders
   POST /api/shop/admin/ship/<action>    create | link | cancel | again | refresh | address
   GET  /api/shop/admin/bank             receiving account; POST start | confirm | cancel
   GET  /api/shop/admin/telegram         order messages to the owner; POST test
   GET  /api/shop/admin/label/<code>     GHTK label PDF
-  POST /api/shop/admin/orders/<code>    set fulfilment status (Basic auth)
+  POST /api/shop/admin/orders/<code>    set fulfilment status (signed in)
   GET  /api/shop/kol/check?code=X       is a KOL referral code active (public)
   POST /api/shop/kol/register           KOL self-registration, owner approves
   POST /api/shop/kol/link               email the dashboard link to a registered KOL again
@@ -27,7 +27,6 @@ Endpoints
   GET  /api/shop/admin/kol              KOL list, approvals, commissions, payouts
   POST /api/shop/admin/kol/<action>     add | approve | status | link | payout | bank
 """
-import base64
 import contextlib
 import hashlib
 import hmac
@@ -51,6 +50,7 @@ import pgah_admin
 import pgah_bank
 import pgah_kol
 import pgah_sales
+import pgah_login
 import pgah_mail
 import pgah_review
 import pgah_telegram
@@ -111,6 +111,7 @@ class Config:
         self.smtp_from = env('SMTP_FROM') or self.smtp_user
         self.notify_email = env('NOTIFY_EMAIL')
         self.admin_password = env('ADMIN_PASSWORD')
+        self.admin_code = env('ADMIN_LOGIN_CODE', '1') != '0'        # second step of the sign-in, see pgah_login.py
         self.tg_endpoint = env('TELEGRAM_ENDPOINT', 'https://api.telegram.org').rstrip('/')
         self.tg_token = env('TELEGRAM_BOT_TOKEN')
         self.tg_chat = env('TELEGRAM_CHAT_ID')
@@ -259,7 +260,7 @@ class Store:
         if folder:
             os.makedirs(folder, exist_ok=True)
         with self.connect() as db:
-            db.executescript(SCHEMA + pgah_telegram.SCHEMA + pgah_review.SCHEMA + pgah_mail.SCHEMA)
+            db.executescript(SCHEMA + pgah_telegram.SCHEMA + pgah_review.SCHEMA + pgah_mail.SCHEMA + pgah_login.SCHEMA)
             columns = {r['name'] for r in db.execute('PRAGMA table_info(orders)')}
             if 'method' not in columns:
                 db.execute("ALTER TABLE orders ADD COLUMN method TEXT NOT NULL DEFAULT 'momo'")
@@ -485,7 +486,8 @@ def build_message(subject, text, html_body, to, reply_to=None):
 # ---------------------------------------------------------------- app
 
 class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixin,
-          pgah_review.ReviewMixin, pgah_mail.MailMixin, pgah_kol.KolAdminMixin, pgah_sales.SalesMixin):
+          pgah_review.ReviewMixin, pgah_mail.MailMixin, pgah_login.LoginMixin,
+          pgah_kol.KolAdminMixin, pgah_sales.SalesMixin):
     def __init__(self, cfg):
         self.cfg = cfg
         self.store = Store(cfg.db_path)
@@ -498,6 +500,7 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
         self.link_mails = {}     # KOL id -> time its dashboard link was last emailed
         self.telegram_wake = threading.Event()
         self.mail_lock = threading.Lock()
+        self.login_fails, self.login_sent, self.login_codes = {}, {}, {}
 
     # rate limit for order creation, per client IP
     def allow(self, ip):
@@ -743,15 +746,6 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
         return 200, result
 
     # ------------------------------------------------------------ admin
-    def admin_ok(self, header):
-        if not self.cfg.admin_password or not header or not header.startswith('Basic '):
-            return False
-        try:
-            user, _, password = base64.b64decode(header[6:]).decode().partition(':')
-        except Exception:
-            return False
-        return user == 'admin' and hmac.compare_digest(password, self.cfg.admin_password)
-
     def set_fulfilment(self, code, value):
         if value not in FULFILMENT or not CODE_RE.match(code):
             return False
@@ -1078,8 +1072,10 @@ def make_handler(app):
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('X-Frame-Options', 'DENY')
             for key, value in (extra or {}).items():
-                self.send_header(key, value)
+                for item in value if isinstance(value, list) else [value]:
+                    self.send_header(key, item)
             self.end_headers()
             if body and self.command != 'HEAD':
                 self.wfile.write(body)
@@ -1121,18 +1117,22 @@ def make_handler(app):
             if path == f'{PREFIX}/kol/me':
                 status, payload = app.kol_dashboard((self.headers.get('X-KOL-Token') or '').strip())
                 return self.send(status, payload)
+            if path == pgah_login.LOGIN:
+                if app.admin_ok(self.headers.get('Cookie')):
+                    return self.send(303, None, extra={'Location': pgah_login.safe_next(self.query().get('next'))})
+                return self.send(200, app.login_view(self.query(), self.headers.get('Cookie')), 'text/html; charset=utf-8')
+            if path == f'{PREFIX}/admin/session':       # the Zalo bot's admin asks this with its visitor's cookie
+                return self.send(204 if app.admin_ok(self.headers.get('Cookie')) else 401)
             if path == f'{PREFIX}/admin/kol':
-                if not app.admin_ok(self.headers.get('Authorization')):
-                    return self.send(401, 'Unauthorized', 'text/plain; charset=utf-8',
-                                     {'WWW-Authenticate': 'Basic realm="pgah-shop"'})
+                if not app.admin_ok(self.headers.get('Cookie')):
+                    return self.send(303, None, extra={'Location': pgah_login.login_url(self.path)})
                 return self.send(200, app.admin_kol_page(self.query()),
                                  'text/html; charset=utf-8')
             if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/ship', f'{PREFIX}/admin/bank',
                         f'{PREFIX}/admin/telegram', f'{PREFIX}/admin/sales', f'{PREFIX}/admin/sales.xlsx') \
                     or path.startswith(f'{PREFIX}/admin/label/'):
-                if not app.admin_ok(self.headers.get('Authorization')):
-                    return self.send(401, 'Unauthorized', 'text/plain; charset=utf-8',
-                                     {'WWW-Authenticate': 'Basic realm="pgah-shop"'})
+                if not app.admin_ok(self.headers.get('Cookie')):
+                    return self.send(303, None, extra={'Location': pgah_login.login_url(self.path)})
                 if path.startswith(f'{PREFIX}/admin/label/'):
                     pdf, error = app.label_pdf(path.rsplit('/', 1)[1])
                     if pdf is None:
@@ -1202,14 +1202,21 @@ def make_handler(app):
                                                parse_body(self.headers.get('Content-Type') or '', raw))
                 return self.send(status, body)
             if path.startswith(f'{PREFIX}/admin/'):
-                if not app.admin_ok(self.headers.get('Authorization')):
-                    return self.send(401, 'Unauthorized', 'text/plain; charset=utf-8',
-                                     {'WWW-Authenticate': 'Basic realm="pgah-shop"'})
                 if not self.same_origin():
                     return self.send(403, 'Forbidden', 'text/plain; charset=utf-8')
                 from urllib.parse import parse_qs, quote, urlencode
                 lists = parse_qs(raw.decode())
                 form = {k: v[0] for k, v in lists.items()}
+                cookie, ip = self.headers.get('Cookie'), self.client_ip()
+                if path in (pgah_login.LOGIN, pgah_login.LOGIN + '/code'):
+                    page, target, cookies = app.login_password(form, ip) if path == pgah_login.LOGIN else app.login_code(form, cookie, ip)
+                    if page:
+                        return self.send(200, page, 'text/html; charset=utf-8')
+                    return self.send(303, None, extra={'Location': target, 'Set-Cookie': cookies})
+                if path == f'{PREFIX}/admin/logout':
+                    return self.send(303, None, extra={'Location': pgah_login.LOGIN, 'Set-Cookie': app.logout(cookie)})
+                if not app.admin_ok(cookie):
+                    return self.send(303, None, extra={'Location': pgah_login.LOGIN})
             if path.startswith(f'{PREFIX}/admin/kol/'):
                 error = app.admin_kol_action(path.rsplit('/', 1)[1], form)
                 action = path.rsplit('/', 1)[1]

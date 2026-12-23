@@ -17,6 +17,7 @@ Endpoints
   GET  /api/shop/admin/ship?code=...    review fees of several orders
   POST /api/shop/admin/ship/<action>    create | link | cancel | again | refresh | address
   GET  /api/shop/admin/bank             receiving account; POST start | confirm | cancel
+  GET  /api/shop/admin/telegram         order messages to the owner; POST test
   GET  /api/shop/admin/label/<code>     GHTK label PDF
   POST /api/shop/admin/orders/<code>    set fulfilment status (Basic auth)
   GET  /api/shop/kol/check?code=X       is a KOL referral code active (public)
@@ -47,6 +48,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pgah_admin
 import pgah_bank
+import pgah_telegram
 import pgah_email
 import pgah_ghtk
 
@@ -104,6 +106,9 @@ class Config:
         self.smtp_from = env('SMTP_FROM') or self.smtp_user
         self.notify_email = env('NOTIFY_EMAIL')
         self.admin_password = env('ADMIN_PASSWORD')
+        self.tg_endpoint = env('TELEGRAM_ENDPOINT', 'https://api.telegram.org').rstrip('/')
+        self.tg_token = env('TELEGRAM_BOT_TOKEN')
+        self.tg_chat = env('TELEGRAM_CHAT_ID')
         self.order_limit_per_hour = env_int('ORDER_LIMIT_PER_IP_HOUR', 8)
         # KOL affiliate programme (owner decision 22/12/2026).
         self.kol_discount_bps = env_int('KOL_DISCOUNT_BPS', 500)     # buyer discount on goods
@@ -130,6 +135,10 @@ class Config:
         for v in (self.kol_discount_bps, self.kol_rate_bps, self.kol_rate2_bps):
             if not 0 <= v <= 10000:
                 raise ValueError('Invalid KOL rate')
+
+    @property
+    def tg_ready(self):
+        return bool(self.tg_token and self.tg_chat)
 
     @property
     def momo_ready(self):
@@ -245,7 +254,7 @@ class Store:
         if folder:
             os.makedirs(folder, exist_ok=True)
         with self.connect() as db:
-            db.executescript(SCHEMA)
+            db.executescript(SCHEMA + pgah_telegram.SCHEMA)
             columns = {r['name'] for r in db.execute('PRAGMA table_info(orders)')}
             if 'method' not in columns:
                 db.execute("ALTER TABLE orders ADD COLUMN method TEXT NOT NULL DEFAULT 'momo'")
@@ -464,7 +473,7 @@ def build_message(subject, text, html_body, to, reply_to=None):
 
 # ---------------------------------------------------------------- app
 
-class App(pgah_admin.AdminMixin, pgah_bank.BankMixin):
+class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixin):
     def __init__(self, cfg):
         self.cfg = cfg
         self.store = Store(cfg.db_path)
@@ -474,6 +483,7 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin):
         self.hits = {}
         self.lock = threading.Lock()
         self.load_bank()
+        self.telegram_wake = threading.Event()
 
     # rate limit for order creation, per client IP
     def allow(self, ip):
@@ -721,6 +731,7 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin):
     # ------------------------------------------------------------ email
     def notify_paid(self, code):
         c = self.cfg
+        self.telegram_wake.set()
         if not (c.smtp_host and c.smtp_from):
             return
         with self.store.connect() as db:
@@ -1161,7 +1172,8 @@ def make_handler(app):
                                      {'WWW-Authenticate': 'Basic realm="pgah-shop"'})
                 return self.send(200, app.admin_kol_page(clean(self.query().get('msg'), 200)),
                                  'text/html; charset=utf-8')
-            if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/ship', f'{PREFIX}/admin/bank') \
+            if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/ship', f'{PREFIX}/admin/bank',
+                        f'{PREFIX}/admin/telegram') \
                     or path.startswith(f'{PREFIX}/admin/label/'):
                 if not app.admin_ok(self.headers.get('Authorization')):
                     return self.send(401, 'Unauthorized', 'text/plain; charset=utf-8',
@@ -1171,6 +1183,9 @@ def make_handler(app):
                     if pdf is None:
                         return self.send(502, error, 'text/plain; charset=utf-8')
                     return self.send(200, pdf, 'application/pdf')
+                if path.endswith('/telegram'):
+                    return self.send(200, app.admin_telegram_page(clean(self.query().get('msg'), 300)),
+                                     'text/html; charset=utf-8')
                 if path.endswith('/bank'):
                     return self.send(200, app.admin_bank_page(clean(self.query().get('msg'), 300)),
                                      'text/html; charset=utf-8')
@@ -1237,6 +1252,8 @@ def make_handler(app):
                 error = app.admin_kol_action(path.rsplit('/', 1)[1], form)
                 target = f'{PREFIX}/admin/kol' + (f'?msg={quote(error)}' if error else '')
                 return self.send(303, None, extra={'Location': target})
+            if path == f'{PREFIX}/admin/telegram/test':
+                return self.send(303, None, extra={'Location': f'{PREFIX}/admin/telegram?msg={quote(app.telegram_test())}'})
             if path.startswith(f'{PREFIX}/admin/bank/'):
                 msg = app.admin_bank_action(path.rsplit('/', 1)[1], form)
                 return self.send(303, None, extra={'Location': f'{PREFIX}/admin/bank?msg={quote(msg)}'})
@@ -1258,6 +1275,7 @@ def main():
     cfg = Config()
     app = App(cfg)
     app.start_polling()
+    app.start_telegram()
     server = ThreadingHTTPServer(('127.0.0.1', cfg.port), make_handler(app))
     log.info('pgah-shop on 127.0.0.1:%s open=%s methods=%s momo_endpoint=%s', cfg.port,
              cfg.accepting, ','.join(cfg.methods) or '-', cfg.momo_endpoint)

@@ -1,0 +1,33 @@
+[Unit]
+Description=PG Auto Health Zalo OA assistant for pgautohealth.com
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pgah-shop
+Group=pgah-shop
+EnvironmentFile=/etc/pgah-zalo.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/pgah-zalo/venv/bin/python /opt/pgah-zalo/pgah_zalo.py
+Restart=on-failure
+RestartSec=5
+StateDirectory=pgah-zalo
+StateDirectoryMode=0700
+UMask=0077
+MemoryMax=400M
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+InaccessiblePaths=/etc/pgah-shop.env
+# SQLite needs to write its -shm file to read the orders; the code opens them with query_only
+ReadWritePaths=/var/lib/pgah-shop
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+# Bot trả lời Zalo OA
+
+Dịch vụ riêng trên esim1 (127.0.0.1:8791, nginx `/api/zalo/`), không chung tiến trình với dịch vụ đơn hàng.
+
+- `pgah_zalo.py` nhận webhook, gửi tin, giữ token; `zalo_ai.py` gọi Claude; `zalo_car.py` quy tắc kiểm tra xe (giữ giống `assets/kiem-tra-xe.js` trên web); `zalo_admin.py`, `zalo_trial.py` trang quản trị và trang thử.
+- `kien-thuc.md` là kiến thức bot được dùng. Giá, chính sách trên web đổi thì sửa ở đây.
+- Thử: `python test_zalo.py` (Zalo, Telegram, AI đều giả lập).
+- Đóng gói: `./dong-goi.sh` rồi trên máy chủ `sudo bash update.sh`. Nhập khóa: `sudo python3 /opt/pgah-zalo/nhap-zalo.py`.
+- Khóa chỉ nằm trong `/etc/pgah-zalo.env` và `/var/lib/pgah-zalo` trên máy chủ.

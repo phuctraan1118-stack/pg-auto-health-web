@@ -18,6 +18,7 @@ Endpoints
   POST /api/shop/admin/ship/<action>    create | link | cancel | again | refresh | address
   GET  /api/shop/admin/bank             receiving account; POST start | confirm | cancel
   GET  /api/shop/admin/telegram         order messages to the owner; POST test
+  GET  /api/shop/admin/users            app accounts; POST gift | remove-device | sign-out | lock | unlock
   GET  /api/shop/admin/label/<code>     GHTK label PDF
   POST /api/shop/admin/orders/<code>    set fulfilment status (signed in)
   GET  /api/shop/kol/check?code=X       is a KOL referral code active (public)
@@ -54,6 +55,7 @@ import pgah_login
 import pgah_mail
 import pgah_review
 import pgah_telegram
+import pgah_users
 import pgah_email
 import pgah_ghtk
 
@@ -138,9 +140,17 @@ class Config:
         self.ghtk_tags = [int(t) for t in env('GHTK_TAGS', '10,13').split(',') if t.strip().isdigit()]
         self.ghtk_unit_weight = env_int('GHTK_UNIT_WEIGHT_G', 200)
         self.ghtk_poll_minutes = env_int('GHTK_POLL_MINUTES', 30)
+        # The app's account service on the local network, see pgah_users.py.
+        self.app_api_url = env('APP_API_URL').rstrip('/')
+        self.app_api_key = env('APP_API_KEY')
+        self.app_api_cert = env('APP_API_CERT')
         for v in (self.kol_discount_bps, self.kol_rate_bps, self.kol_rate2_bps):
             if not 0 <= v <= 10000:
                 raise ValueError('Invalid KOL rate')
+
+    @property
+    def app_api_ready(self):
+        return bool(self.app_api_url and self.app_api_key)
 
     @property
     def tg_ready(self):
@@ -487,7 +497,7 @@ def build_message(subject, text, html_body, to, reply_to=None):
 
 class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixin,
           pgah_review.ReviewMixin, pgah_mail.MailMixin, pgah_login.LoginMixin,
-          pgah_kol.KolAdminMixin, pgah_sales.SalesMixin):
+          pgah_kol.KolAdminMixin, pgah_sales.SalesMixin, pgah_users.UsersMixin):
     def __init__(self, cfg):
         self.cfg = cfg
         self.store = Store(cfg.db_path)
@@ -1129,7 +1139,7 @@ def make_handler(app):
                 return self.send(200, app.admin_kol_page(self.query()),
                                  'text/html; charset=utf-8')
             if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/ship', f'{PREFIX}/admin/bank',
-                        f'{PREFIX}/admin/telegram', f'{PREFIX}/admin/sales', f'{PREFIX}/admin/sales.xlsx') \
+                        f'{PREFIX}/admin/telegram', f'{PREFIX}/admin/users', f'{PREFIX}/admin/sales', f'{PREFIX}/admin/sales.xlsx') \
                     or path.startswith(f'{PREFIX}/admin/label/'):
                 if not app.admin_ok(self.headers.get('Cookie')):
                     return self.send(303, None, extra={'Location': pgah_login.login_url(self.path)})
@@ -1138,6 +1148,8 @@ def make_handler(app):
                     if pdf is None:
                         return self.send(502, error, 'text/plain; charset=utf-8')
                     return self.send(200, pdf, 'application/pdf')
+                if path == pgah_users.USERS:
+                    return self.send(200, app.admin_users_page(self.query()), 'text/html; charset=utf-8')
                 if path.endswith('/sales'):
                     return self.send(200, app.admin_sales_page(self.query()), 'text/html; charset=utf-8')
                 if path.endswith('/sales.xlsx'):
@@ -1226,6 +1238,10 @@ def make_handler(app):
                 elif error and action == 'add':
                     target['new'] = '1'
                 return self.send(303, None, extra={'Location': f'{PREFIX}/admin/kol?' + urlencode(target)})
+            if path.startswith(pgah_users.USERS + '/'):
+                target = {k: form['back_' + k][:100] for k in ('q', 'tab', 'page') if form.get('back_' + k)}
+                target.update(open=form.get('uid', '')[:128], msg=app.admin_users_action(path.rsplit('/', 1)[1], form))
+                return self.send(303, None, extra={'Location': pgah_users.USERS + '?' + urlencode(target)})
             if path == f'{PREFIX}/admin/telegram/test':
                 return self.send(303, None, extra={'Location': f'{PREFIX}/admin/telegram?msg={quote(app.telegram_test())}'})
             if path.startswith(f'{PREFIX}/admin/bank/'):

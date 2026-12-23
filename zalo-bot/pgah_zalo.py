@@ -122,6 +122,7 @@ class Config:
         self.orders_db = env('ORDERS_DB', '/var/lib/pgah-shop/orders.db')
         self.public_base = env('PUBLIC_BASE', 'https://pgautohealth.com').rstrip('/')
         self.admin_password = env('ADMIN_PASSWORD')
+        self.shop_base = env('SHOP_BASE', 'http://127.0.0.1:8790').rstrip('/')
         self.app_id = env('ZALO_APP_ID')
         self.app_secret = env('ZALO_APP_SECRET')
         self.oa_secret = env('ZALO_OA_SECRET')
@@ -566,6 +567,17 @@ class App:
                 self.wake.clear()
         threading.Thread(target=loop, daemon=True).start()
 
+    def shop_session(self, cookie):
+        """Ask the shop service, which owns the admin login: 204 signed in, 401 not, 404 no login page yet, 0 no answer."""
+        req = urllib.request.Request(self.cfg.shop_base + '/api/shop/admin/session', headers={'Cookie': cookie or ''})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as res:
+                return res.status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+        except OSError:
+            return 0
+
     def admin_ok(self, header):
         if not self.cfg.admin_password or not (header or '').startswith('Basic '):
             return False
@@ -598,7 +610,18 @@ def make_handler(app):
             self.wfile.write(body)
 
         def denied(self):
-            if app.admin_ok(self.headers.get('Authorization')):
+            """True when the answer (login page, password prompt or error) has been sent."""
+            state = app.shop_session(self.headers.get('Cookie'))
+            if state == 204:
+                return False
+            if state == 401:
+                page = self.path.partition('?')[0] if self.command == 'GET' else PREFIX + '/admin'
+                self.send(303, b'', extra=[('Location', '/api/shop/admin/login?' + urllib.parse.urlencode({'next': page}))])
+                return True
+            if state != 404:        # never fall back to the plain password while the shop is down
+                self.send(503, 'Dịch vụ shop chưa trả lời, thử lại sau ít phút.', 'text/plain; charset=utf-8')
+                return True
+            if app.admin_ok(self.headers.get('Authorization')):     # the shop has no login page yet
                 return False
             self.send(401, 'Unauthorized', 'text/plain', [('WWW-Authenticate', 'Basic realm="pgah-shop"')])
             return True

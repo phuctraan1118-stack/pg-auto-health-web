@@ -1,5 +1,7 @@
 """Run with the bot's venv: python test_zalo.py. Zalo, Telegram and the AI service are fakes; the real SDK is used."""
+import contextlib
 import hashlib
+import http.client
 import json
 import os
 import sqlite3
@@ -30,6 +32,15 @@ class Fake(BaseHTTPRequestHandler):
     def reset(cls):
         cls.sent, cls.tg, cls.ai_requests, cls.ai_script, cls.refreshes = [], [], [], [], []
         cls.token, cls.refresh, cls.zalo_error, cls.on_ai = 'A0', 'R0', None, None
+        cls.shop = 404                                  # no login page yet
+
+    def do_GET(self):
+        """The shop's admin session check."""
+        status = Fake.shop or (204 if self.headers['Cookie'] == '__Secure-pgah_admin=ok' else 401)
+        self.send_response(status)
+        if status != 204:
+            self.send_header('Content-Length', '0')
+        self.end_headers()
 
     def do_POST(self):
         raw = self.rfile.read(int(self.headers['Content-Length']))
@@ -108,7 +119,7 @@ class Base(unittest.TestCase):
         cfg = z.Config()
         cfg.data_dir, cfg.orders_db = os.path.join(tmp.name, 'z'), orders
         cfg.app_id, cfg.app_secret, cfg.oa_secret, cfg.admin_password = '360', 'app-secret', 'oa-secret', 'mk'
-        cfg.api_base = cfg.oauth_base = cfg.tg_base = self.url
+        cfg.api_base = cfg.oauth_base = cfg.tg_base = cfg.shop_base = self.url
         cfg.tg_token, cfg.tg_chat = 'T', '1'
         os.makedirs(cfg.data_dir)
         with open(os.path.join(cfg.data_dir, 'refresh-moi'), 'w') as f:
@@ -367,6 +378,31 @@ class Web(Base):
         for secret in ('app-secret', 'oa-secret', 'R0', 'A1'):
             self.assertNotIn(f'>{secret}<', page)
         self.assertEqual(json.loads(self.req('/health')[1])['mode'], 'off')
+
+    def test_shop_login(self):
+        basic, cookie = {'Authorization': 'Basic YWRtaW46bWs='}, {'Cookie': '__Secure-pgah_admin=ok'}
+        origin = {'Origin': self.cfg.public_base}
+        Fake.shop = None
+        self.assertEqual(self.req('/admin', **cookie)[0], 200)
+        self.assertEqual(self.req('/admin/mode', b'mode=off', **cookie)[0], 403)
+        self.assertEqual(self.req('/admin', **basic)[0], 303)               # the password alone is no longer enough
+        self.assertEqual(self.req('/admin', Cookie='__Secure-pgah_admin=no')[0], 303)
+        self.assertEqual(self.req('/admin/mode', b'mode=off', **origin, **basic)[0], 303)
+        self.assertEqual(self.app.mode, 'on')
+        self.assertEqual(self.req('/admin/mode', b'mode=off', **origin, **cookie)[0], 303)
+        self.assertEqual(self.app.mode, 'off')
+        self.assertEqual(self.location('/admin/thu?msg=x'), '/api/shop/admin/login?next=%2Fapi%2Fzalo%2Fadmin%2Fthu')
+        for down in (500, 502):
+            Fake.shop = down
+            self.assertEqual(self.req('/admin', **basic)[0], 503)
+        self.cfg.shop_base = 'http://127.0.0.1:1'
+        self.assertEqual(self.req('/admin', **basic, **cookie)[0], 503)
+
+    def location(self, path):
+        con = http.client.HTTPConnection('127.0.0.1', self.web.server_port)
+        con.request('GET', '/api/zalo' + path)
+        with contextlib.closing(con):
+            return con.getresponse().headers['Location']
 
     def test_trial_chat_stays_inside(self):
         Fake.ai_script = [call('chuyen_nhan_vien', ly_do='khac', tom_tat='x'), say('Dạ'), call('kiem_tra_xe', hang='Toyota', mau='Vios',

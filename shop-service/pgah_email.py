@@ -79,6 +79,14 @@ def _shell(preheader, body, base):
 </table></td></tr></table></body></html>"""
 
 
+def _stores(base):
+    """The two store badges of the website, as pictures because mail apps drop SVG. They sit side by side, or stacked on a phone."""
+    return ''.join(
+        f'<a href="{link}" style="display:inline-block;margin:0 10px 8px 0;text-decoration:none"><img src="{base}/assets/img/email/{name}.png" width="168" height="48"'
+        f' alt="{alt}" style="display:block;border:0;width:168px;height:48px;border-radius:11px;background:#000000;color:#ffffff;font:600 15px/48px {FONT};text-align:center"></a>'
+        for link, name, alt in ((APPSTORE, 'store-apple', 'App Store'), (PLAY, 'store-google', 'Google Play')))
+
+
 def _discount(row):
     keys = row.keys() if hasattr(row, 'keys') else ()
     return row['discount_amount'] if 'discount_amount' in keys and row['discount_amount'] else 0
@@ -174,10 +182,7 @@ def buyer_email(row, cfg):
 {_order_block(row, cfg, base)}
 <p style="margin:30px 0 14px;font:700 13px/1 {FONT};color:{MUTE};letter-spacing:.06em;text-transform:uppercase">Tiếp theo</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">{steps}</table>
-<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 26px"><tr>
-<td style="padding-right:10px"><a href="{APPSTORE}" style="display:inline-block;padding:11px 18px;border-radius:999px;background:{DARK};color:#ffffff;font:600 14px/1 {FONT};text-decoration:none">App Store</a></td>
-<td><a href="{PLAY}" style="display:inline-block;padding:11px 18px;border-radius:999px;background:{DARK};color:#ffffff;font:600 14px/1 {FONT};text-decoration:none">Google Play</a></td>
-</tr></table>"""
+<p style="margin:4px 0 18px;font-size:0">{_stores(base)}</p>"""
     html = _shell(f'Đơn {row["code"]} đã thanh toán {money(row["amount"])}. Shop sẽ liên hệ khi giao hàng.', body, base)
     text = _plain(row, cfg, f'Cảm ơn {first}, PG Auto Health đã nhận thanh toán cho đơn hàng của bạn.',
                   'Shop sẽ gọi điện xác nhận và báo thời gian giao dự kiến. Tải app PG Auto Health: '
@@ -242,16 +247,13 @@ def delivered_email(row, cfg):
     policy_rows = ''.join(f'<p style="margin:0 0 8px;font:400 14px/1.6 {FONT};color:{MUTE}"><b style="color:{INK}">{t}</b> {d}</p>'
                           for t, d in policies)
     head = f'margin:26px 0 14px;font:700 13px/1 {FONT};color:{MUTE};letter-spacing:.06em;text-transform:uppercase'
-    button = f'display:inline-block;padding:11px 18px;border-radius:999px;background:{DARK};color:#ffffff;font:600 14px/1 {FONT};text-decoration:none'
     body = f"""<p style="margin:0 0 10px"><span style="display:inline-block;padding:6px 12px;border-radius:999px;background:#e7f8f1;color:#0a7d5a;font:600 12px/1 {FONT};letter-spacing:.03em">ĐÃ GIAO HÀNG</span></p>
 <h1 style="margin:0 0 10px;font:700 26px/1.25 {FONT};color:{INK};letter-spacing:-.01em">{e(row['name'])}, đơn hàng đã giao thành công</h1>
 <p style="margin:0;font:400 15px/1.65 {FONT};color:{MUTE}">Giao Hàng Tiết Kiệm báo đơn <b style="color:{INK}">{e(code)}</b> ({e(cfg.product_name)} x{row['qty']}) đã đến tay bạn. Cảm ơn bạn đã chọn PG Auto Health. Nếu bạn chưa nhận được hàng, gọi ngay <a href="tel:{SELLER['hotline_href']}" style="color:{INK};font-weight:600;text-decoration:none">{SELLER['hotline']}</a> để shop kiểm tra.</p>
 <p style="{head}">Kết nối trong 3 bước</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">{step_rows}</table>
 <p style="margin:0 0 16px;font:400 13px/1.6 {FONT};color:{MUTE}">Không thao tác ứng dụng khi đang lái xe. Các thông số hiển thị tùy theo xe.</p>
-<table role="presentation" cellpadding="0" cellspacing="0"><tr>
-<td style="padding-right:10px"><a href="{APPSTORE}" style="{button}">App Store</a></td>
-<td><a href="{PLAY}" style="{button}">Google Play</a></td></tr></table>
+<p style="margin:0;font-size:0">{_stores(base)}</p>
 <p style="{head}">Bảo hành và đổi trả</p>
 {policy_rows}
 <p style="margin:0 0 26px;font:400 14px/1.6 {FONT}"><a href="{base}/vi/chinh-sach-ban-hang.html" style="color:#0a7d5a">Xem chính sách đầy đủ</a></p>"""

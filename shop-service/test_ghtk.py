@@ -22,8 +22,8 @@ class FakeGhtk(BaseHTTPRequestHandler):
         if self.headers.get('Token') != 'tok': return self.out(b'', 403)
         if path.endswith('/fee'):
             s.fees.append(urllib.parse.parse_qs(query))
-            ward = s.fees[-1].get('ward', [''])[0]
-            return self.out({'success': True, 'fee': {'fee': 35000, 'delivery': s.delivery and (s.wards is None or ward in s.wards)}})
+            if s.fee_error: return self.out({'success': False, 'message': s.fee_error})
+            return self.out({'success': True, 'fee': {'fee': 35000, 'delivery': False}})      # as the real one does for road
         if '/label/' in path: return self.out(b'%PDF-1.4 x', ctype='application/pdf')
         label = path.rsplit('/', 1)[1]
         if label in s.tracking: return self.out({'success': True, 'order': s.tracking[label]})
@@ -34,6 +34,7 @@ class FakeGhtk(BaseHTTPRequestHandler):
         if '/cancel/' in self.path:
             s.cancelled.append(self.path.rsplit('/', 1)[1]); return self.out({'success': s.can_cancel, 'message': 'x'})
         data = json.loads(raw); s.posts.append(data); oid = data['order']['id']
+        if s.wards is not None and data['order']['ward'] not in s.wards: return self.out({'success': False, 'message': 'Sai phường xã'})
         if s.mode == 'refuse': return self.out({'success': False, 'message': 'Sai địa chỉ'})
         if oid in s.orders:
             return self.out({'success': False, 'message': 'trùng', 'error': {'code': 'ORDER_ID_EXIST', 'partner_id': oid, 'ghtk_label': s.orders[oid], 'status': 2}})
@@ -46,7 +47,7 @@ class FakeGhtk(BaseHTTPRequestHandler):
 class GhtkTests(unittest.TestCase):
     def setUp(self):
         self.fake = ThreadingHTTPServer(('127.0.0.1', 0), FakeGhtk)
-        self.fake.__dict__.update(fees=[], posts=[], orders={}, tracking={}, cancelled=[], mode='ok', delivery=True, wards=None, can_cancel=True)
+        self.fake.__dict__.update(fees=[], posts=[], orders={}, tracking={}, cancelled=[], mode='ok', fee_error='', wards=None, can_cancel=True)
         threading.Thread(target=self.fake.serve_forever, daemon=True).start()
         self.tmp = tempfile.TemporaryDirectory()
         self.env = patch.dict(os.environ, {
@@ -134,25 +135,26 @@ class GhtkTests(unittest.TestCase):
         t.update(status='21', modified='2026-12-23 08:30:00')
         with patch.object(pgah_admin.time, 'sleep'): self.assertEqual(self.app.ship_poll_once(), 1)
         self.assertEqual(pgah_admin.bucket(self.row(c)), 'trouble'); self.assertTrue(self.app.ship_again(c)[0]); self.assertEqual(pgah_admin.bucket(self.row(c)), 'ship')
-    def test_no_delivery_area_has_no_confirm_button(self):
-        c = self.order(); self.fake.delivery = False; page = self.app.admin_orders_page({'open': c})
-        self.assertIn('chưa giao đến', page); self.assertNotIn('Xác nhận tạo vận đơn', page)
+    def test_fee_refusal_has_no_confirm_button(self):
+        c = self.order(); self.fake.fee_error = 'Kiểm tra tên tỉnh'; page = self.app.admin_orders_page({'open': c})
+        self.assertIn('Kiểm tra tên tỉnh', page); self.assertNotIn('Xác nhận tạo vận đơn', page)
     def test_ward_without_type_is_completed(self):
         self.fake.wards = {'Phường Phú Mỹ'}
         kw = dict(phone='+84912345678', address='Cảng A, đường B,', province='TP. Hồ Chí Minh')
         for ward in ('Phú Mỹ', 'P. Phú Mỹ', 'p Phú Mỹ', 'Phú Mỹ,'):
             c = self.order(ward=ward, **kw); page = self.app.admin_orders_page({'open': c})
-            self.assertIn('0912345678, Cảng A, đường B, Phường Phú Mỹ, TP. Hồ Chí Minh', page); self.assertIn('Xác nhận tạo vận đơn', page)
-            self.assertIn('Gửi GHTK: 0912345678', self.app.admin_ship_review([c]))
-            self.assertTrue(self.app.ship_create(c)[0]); o = self.fake.posts[-1]['order']
-            self.assertEqual((o['ward'], o['tel'], o['address']), ('Phường Phú Mỹ', '0912345678', 'Cảng A, đường B'))
+            self.assertIn('0912345678, Cảng A, đường B, ', page); self.assertIn('Xác nhận tạo vận đơn', page); self.assertIn('35.000đ', page)
+            self.assertIn('Gửi GHTK: 0912345678', self.app.admin_ship_review([c])); n = len(self.fake.orders)
+            ok, msg = self.app.ship_create(c); self.assertTrue(ok); self.assertIn('Phường Phú Mỹ', msg); o = self.fake.posts[-1]['order']
+            self.assertEqual((o['ward'], o['tel'], o['address'], len(self.fake.orders)), ('Phường Phú Mỹ', '0912345678', 'Cảng A, đường B', n + 1))
             self.assertEqual(self.row(c)['ward'], ward)                                 # what the buyer typed is kept
-    def test_ward_ambiguous_or_wrong_is_not_guessed(self):
-        self.fake.wards = {'Phường Phú Mỹ', 'Xã Phú Mỹ'}; c = self.order(ward='Phú Mỹ'); page = self.app.admin_orders_page({'open': c})
-        self.assertIn('Phường Phú Mỹ và Xã Phú Mỹ', page); self.assertNotIn('Xác nhận tạo vận đơn', page)
-        self.assertFalse(self.app.ship_create(c)[0]); c = self.order(ward='Xã Khác'); n = len(self.fake.fees)
-        self.assertIn('Xem lại Phường/Xã', self.app.ship_create(c)[1]); self.assertEqual(len(self.fake.fees), n + 1)
-        self.assertEqual(self.fake.posts, [])
+    def test_ward_retry_stops(self):
+        self.fake.wards = set(); c = self.order(ward='Phú Mỹ'); ok, msg = self.app.ship_create(c)
+        self.assertFalse(ok); self.assertIn('Sai phường xã', msg); self.assertEqual(len(self.fake.posts), 4); self.assertEqual(pgah_admin.bucket(self.row(c)), 'ship')
+        self.app.ship_create(self.order(ward='Xã Khác')); self.assertEqual(len(self.fake.posts), 5)      # a full name is not second-guessed
+        self.fake.wards = {'Xã Mẫu'}; self.fake.mode = 'lost'; c = self.order(ward='Mẫu'); self.app.ship_create(c)
+        self.assertEqual((len(self.fake.posts), pgah_admin.bucket(self.row(c))), (8, 'trouble')); self.fake.mode = 'ok'     # unclear answer: no more tries
+        self.assertTrue(self.app.ship_create(c)[0]); self.assertEqual(len(self.fake.orders), 1)
     def test_good_address_is_left_alone(self):
         c = self.order(); self.assertNotIn('Đã tự sửa', self.app.admin_orders_page({'open': c})); self.assertEqual(len(self.fake.fees), 1)
         for a, b in (('+84 912 345 678', '0912345678'), ('840912345678', '0912345678'), ('0845646648', '0845646648'), ('02723888999', '02723888999')):

@@ -129,33 +129,28 @@ class AdminMixin:
     def goods_value(self, r):
         return max(r['amount'] - r['shipping_fee'], 0)
 
-    def ship_quote(self, r, weight):
-        """(order as sent to GHTK, fee). Raises GhtkError or GhtkUnknown. Cached for ten minutes;
-        asking GHTK for a price is free."""
+    def quote_fee(self, r, weight):
+        """(fee or None, message, corrected delivery address or ''). Cached for ten minutes; asking
+        GHTK for a price is free."""
+        if not self.cfg.ghtk_ready:
+            return None, 'Chưa nối GHTK.', ''
         sent = pgah_ghtk.clean_order(r)
         key = (r['code'], weight, sent['address'], sent['ward'], sent['province'])
         with self.lock:
             hit = self.fee_cache.get(key)
         if hit and time.time() - hit[0] < 600:
-            ward, fee = hit[1]
+            fee = hit[1]
         else:
-            ward, fee = self.ghtk.resolve(sent, weight, self.goods_value(r))
+            try:
+                fee = self.ghtk.fee(sent, weight, self.goods_value(r))
+            except GhtkError as exc:
+                return None, str(exc), ''
+            except GhtkUnknown:
+                return None, 'GHTK chưa trả lời. Tải lại trang để thử lại.', ''
             with self.lock:
                 if len(self.fee_cache) > 500:
                     self.fee_cache.clear()
-                self.fee_cache[key] = (time.time(), (ward, fee))
-        return {**sent, 'ward': ward}, fee
-
-    def quote_fee(self, r, weight):
-        """(fee or None, message, corrected delivery address or '')."""
-        if not self.cfg.ghtk_ready:
-            return None, 'Chưa nối GHTK.', ''
-        try:
-            sent, fee = self.ship_quote(r, weight)
-        except GhtkError as exc:
-            return None, str(exc), ''
-        except GhtkUnknown:
-            return None, 'GHTK chưa trả lời. Tải lại trang để thử lại.', ''
+                self.fee_cache[key] = (time.time(), fee)
         changed = any(sent[k] != (r[k] or '') for k in ('phone', 'address', 'ward', 'province'))
         return fee, '', f'{sent["phone"]}, {pgah_email.address(sent)}' if changed else ''
 
@@ -172,13 +167,7 @@ class AdminMixin:
         if r['status'] != 'paid' or r['fulfilment'] != 'new':
             return False, f'{code} không ở mục Cần gửi.'
         weight = self.parcel_weight(r, weight)
-        try:
-            sent = self.ship_quote(r, weight)[0]
-        except (GhtkError, GhtkUnknown) as exc:
-            # Checking again after a lost answer must still go through: GHTK may already hold the order.
-            if getattr(exc, 'code', '') == 'NO_DELIVERY' and not r['ship_state']:
-                return False, f'{code}: {exc}'
-            sent = pgah_ghtk.clean_order(r)
+        sent = pgah_ghtk.clean_order(r)
         partner = r['ship_partner_id'] or (code if not r['ship_attempt'] else f'{code}-{r["ship_attempt"] + 1}')
         with self.store.connect() as db:
             claimed = db.execute(
@@ -189,7 +178,8 @@ class AdminMixin:
         if not claimed:
             return False, f'{code} đang được tạo vận đơn, chờ một chút rồi tải lại trang.'
         try:
-            res = self.ghtk.create(partner, sent, weight, self.goods_value(r), self.cfg.product_name)
+            res, ward = self.ghtk.create_any_ward(partner, sent, weight, self.goods_value(r), self.cfg.product_name)
+            sent['ward'] = ward
             label, fee, status = str(res['label']), pgah_ghtk.to_int(res.get('fee')), pgah_ghtk.to_int(res.get('status_id'), 1)
         except GhtkError as exc:
             if exc.code == 'ORDER_ID_EXIST' and exc.data.get('ghtk_label'):
@@ -213,7 +203,8 @@ class AdminMixin:
             if fixed:
                 self.store.event(db, code, 'address_fixed', fixed)
         self._mail_shipped(code)
-        return True, f'{code}: đã tạo vận đơn {label}.'
+        used = f' GHTK nhận là {sent["ward"]}.' if 'ward' in fixed else ''
+        return True, f'{code}: đã tạo vận đơn {label}.{used}'
 
     def _set_label(self, db, code, label, status, fee, kind):
         db.execute("UPDATE orders SET ship_label=?, ship_state='created', ship_fee=COALESCE(?,ship_fee),"
@@ -644,7 +635,7 @@ class AdminMixin:
             if fee is not None:
                 out.append(self._post('create', code, 'Xác nhận tạo vận đơn', 'main',
                                       f'<input type="hidden" name="weight_{e(code)}" value="{weight}">'))
-                out.append('<small>Phí ước tính, GHTK có thể cộng phụ phí xăng dầu. Bấm xác nhận là đăng đơn thật trên GHTK'
+                out.append('<small>Phí do GHTK báo, đã gồm phụ phí xăng dầu. Bấm xác nhận là đăng đơn thật trên GHTK'
                            + (' và gửi email mã vận đơn cho khách.' if r['email'] else '.') + '</small>')
         if r['ship_label']:
             lab = quote(r['ship_label'], safe='')
@@ -736,7 +727,7 @@ class AdminMixin:
         confirm = (f'<div class="bulk"><span>Tổng phí ước tính {money(total)}, shop trả</span>'
                    f'<button>Xác nhận tạo {good} vận đơn</button></div>') if good else ''
         main = (f'<header><div><h1>Xem lại {len(rows)} đơn trước khi gửi</h1><p>Bấm xác nhận là đăng đơn thật trên GHTK. '
-                'GHTK có thể cộng phụ phí xăng dầu.</p></div></header>'
+                'Phí do GHTK báo, đã gồm phụ phí xăng dầu.</p></div></header>'
                 f'<form method="post" action="{ADMIN}/ship/create"><section class="list"><table><thead><tr><th>Đơn</th>'
                 f'<th>Người nhận</th><th>Phí GHTK</th></tr></thead><tbody>{"".join(body)}</tbody></table>{confirm}</section></form>'
                 f'<p class="more"><a href="{ADMIN}?tab=ship">Quay lại</a></p>')

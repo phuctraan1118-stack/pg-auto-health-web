@@ -138,34 +138,30 @@ class Ghtk:
         if c.ghtk_pick_address_id:
             query['pick_address_id'] = c.ghtk_pick_address_id
         fee = self._json('GET', '/services/shipment/fee', query=query, timeout=12).get('fee') or {}
-        if fee.get('delivery') is False:
-            raise GhtkError('GHTK chưa giao đến địa chỉ này.', 'NO_DELIVERY')
+        # Ignore fee['delivery']: GHTK answers false for every road quote (checked 2026-12-23 on routes it does
+        # serve, at the exact price it then charged). A real refusal comes when the shipment is created.
         amount = to_int(fee.get('fee'))
         if amount is None:
             raise GhtkUnknown('no fee')
         return amount
 
-    def resolve(self, order, weight_g, value):
-        """(ward name GHTK delivers to, fee). GHTK's API refuses a ward without its type, so when the
-        typed name is refused try the full names, and accept only an unambiguous match."""
+    def create_any_ward(self, partner_id, order, *args):
+        """create(), and when GHTK refuses an address whose ward was typed without its type, try the
+        full names in turn. A refusal means nothing was created, so at most one shipment results.
+        Returns (result, ward used)."""
         try:
-            return order['ward'], self.fee(order, weight_g, value)
+            return self.create(partner_id, order, *args), order['ward']
         except GhtkError as exc:
-            if exc.code != 'NO_DELIVERY':
+            if exc.code in ('AUTH', 'ORDER_ID_EXIST'):
                 raise
-        found = []
+            first = exc
         for ward in ward_guesses(order['ward']):
             try:
-                found.append((ward, self.fee({**order, 'ward': ward}, weight_g, value)))
+                return self.create(partner_id, {**order, 'ward': ward}, *args), ward
             except GhtkError as exc:
-                if exc.code != 'NO_DELIVERY':
+                if exc.code in ('AUTH', 'ORDER_ID_EXIST'):
                     raise
-        if len(found) == 1:
-            return found[0]
-        if found:
-            raise GhtkError('GHTK có ' + ' và '.join(w for w, _ in found)
-                            + '. Hỏi khách rồi ghi đúng ở "Sửa người nhận".', 'NO_DELIVERY')
-        raise GhtkError('GHTK chưa giao đến địa chỉ này. Xem lại Phường/Xã ở "Sửa người nhận".', 'NO_DELIVERY')
+        raise first
 
     def create(self, partner_id, order, weight_g, value, product_name):
         """Create the shipment. The shop pays shipping and nothing is collected from the buyer."""

@@ -166,6 +166,10 @@ class AdminMixin:
             return False, f'{code} đã có vận đơn {r["ship_label"]}.'
         if r['status'] != 'paid' or r['fulfilment'] != 'new':
             return False, f'{code} không ở mục Cần gửi.'
+        if not r['ship_state']:          # an unclear earlier attempt is only asked about again
+            review = self.address_review(r)
+            if review['locked']:
+                return False, f'{code}: địa chỉ cần duyệt trước. ' + ' '.join(review['reasons'])
         weight = self.parcel_weight(r, weight)
         sent = pgah_ghtk.clean_order(r)
         partner = r['ship_partner_id'] or (code if not r['ship_attempt'] else f'{code}-{r["ship_attempt"] + 1}')
@@ -178,8 +182,7 @@ class AdminMixin:
         if not claimed:
             return False, f'{code} đang được tạo vận đơn, chờ một chút rồi tải lại trang.'
         try:
-            res, ward = self.ghtk.create_any_ward(partner, sent, weight, self.goods_value(r), self.cfg.product_name)
-            sent['ward'] = ward
+            res = self.ghtk.create(partner, sent, weight, self.goods_value(r), self.cfg.product_name)
             label, fee, status = str(res['label']), pgah_ghtk.to_int(res.get('fee')), pgah_ghtk.to_int(res.get('status_id'), 1)
         except GhtkError as exc:
             if exc.code == 'ORDER_ID_EXIST' and exc.data.get('ghtk_label'):
@@ -190,6 +193,8 @@ class AdminMixin:
                     db.execute('UPDATE orders SET ship_state=NULL, ship_partner_id=NULL WHERE code=? AND ship_label IS NULL',
                                (code,))
                     self.store.event(db, code, 'ghtk_refused', str(exc))
+                    if exc.code != 'AUTH':
+                        self.address_refused(db, r, str(exc))
                 return False, f'{code}: GHTK từ chối. {exc}'
         except Exception as exc:  # no clear answer: never assume it failed
             log.warning('GHTK create unclear for %s: %s', code, exc)
@@ -203,8 +208,7 @@ class AdminMixin:
             if fixed:
                 self.store.event(db, code, 'address_fixed', fixed)
         self._mail_shipped(code)
-        used = f' GHTK nhận là {sent["ward"]}.' if 'ward' in fixed else ''
-        return True, f'{code}: đã tạo vận đơn {label}.{used}'
+        return True, f'{code}: đã tạo vận đơn {label}.'
 
     def _set_label(self, db, code, label, status, fee, kind):
         db.execute("UPDATE orders SET ship_label=?, ship_state='created', ship_fee=COALESCE(?,ship_fee),"
@@ -411,6 +415,7 @@ class AdminMixin:
             db.execute('UPDATE orders SET name=?, phone=?, address=?, ward=?, province=?, updated_at=? WHERE code=?',
                        (new['name'], new['phone'], new['address'], new['ward'], new['province'], now_iso(), code))
             self.store.event(db, code, 'address_edited', before)
+        self.telegram_wake.set()
         return True, f'{code}: đã lưu thông tin người nhận.'
 
     def _mail_shipped(self, code):
@@ -448,7 +453,8 @@ class AdminMixin:
             return ' '.join(lines), 'label' if good else 'ship', ''
         handlers = {'link': lambda: self.ship_link(code, form.get('label'), form.get('force') == '1'),
                     'cancel': lambda: self.ship_cancel(code), 'again': lambda: self.ship_again(code),
-                    'refresh': lambda: self.ship_refresh(code), 'address': lambda: self.edit_address(code, form)}
+                    'refresh': lambda: self.ship_refresh(code), 'address': lambda: self.edit_address(code, form),
+                    'approve': lambda: self.address_approve(code, form.get('mark'), form.get('choice'))}
         if action not in handlers:
             return 'Thao tác không hợp lệ.', 'ship', ''
         _, message = handlers[action]()
@@ -489,7 +495,8 @@ class AdminMixin:
                 '<div class="brand">PG Auto <span>Health</span></div>'
                 f'<a{on("orders")} href="{ADMIN}">Đơn hàng{badge(orders_waiting)}</a>'
                 f'<a{on("kol")} href="{ADMIN}/kol">KOL và hoa hồng{badge(kol)}</a>'
-                f'<a{on("sales")} href="{ADMIN}/sales">Doanh thu</a><span class="group">Cài đặt</span>'
+                f'<a{on("sales")} href="{ADMIN}/sales">Doanh thu</a>'
+                f'<a href="{PREFIX.replace("shop", "zalo")}/admin">Bot Zalo</a><span class="group">Cài đặt</span>'
                 f'<a{on("bank")} href="{ADMIN}/bank">Nhận tiền</a>'
                 f'<a{on("telegram")} href="{ADMIN}/telegram">Telegram</a></nav>'
                 f'<main>{main}</main></div><script>{JS}</script></body></html>')
@@ -558,6 +565,8 @@ class AdminMixin:
         e = html.escape
         b, code = bucket(r), e(r['code'])
         go = lambda text, cls='': f'<a class="btn {cls}" href="{ADMIN}?tab={b}&amp;open={code}">{text}</a>'
+        if b == 'ship' and self.address_review(r)['locked']:
+            return go('Duyệt địa chỉ', 'soft'), 'Địa chỉ cần duyệt trước'
         if b == 'ship':
             return go('Tạo vận đơn' if self.cfg.ghtk_ready else 'Xem đơn'), ''
         if b == 'label' and not r['ship_label']:
@@ -632,7 +641,10 @@ class AdminMixin:
                 f'<form class="weigh" method="get" action="{ADMIN}"><input type="hidden" name="tab" value="ship">'
                 f'<input type="hidden" name="open" value="{e(code)}"><label for="w">Cân nặng cả hộp (gram)</label>'
                 f'<input id="w" name="weight" type="number" min="1" max="20000" value="{weight}"><button class="soft">Tính lại phí</button></form>')
-            if fee is not None:
+            review = self.address_review(r)
+            if review['locked']:
+                out.append(self.review_box(r, review))
+            elif fee is not None:
                 out.append(self._post('create', code, 'Xác nhận tạo vận đơn', 'main',
                                       f'<input type="hidden" name="weight_{e(code)}" value="{weight}">'))
                 out.append('<small>Phí do GHTK báo, đã gồm phụ phí xăng dầu. Bấm xác nhận là đăng đơn thật trên GHTK'
@@ -715,6 +727,8 @@ class AdminMixin:
         body, total, good = [], 0, 0
         for r, (fee, why, fixed) in zip(rows, fees):
             code = e(r['code'])
+            if self.address_review(r)['locked']:
+                fee, why = None, 'địa chỉ cần duyệt trước.'
             if fee is not None:
                 total, good = total + fee, good + 1
                 last = (f'{money(fee)}<input type="hidden" name="code" value="{code}">'

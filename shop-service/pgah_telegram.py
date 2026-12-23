@@ -1,7 +1,7 @@
 """Tell the owner about paid orders through a Telegram bot.
 
-Messages carry no buyer name, phone or address (owner's decision, 23/12/2026); the button
-opens the order in the admin. One worker thread reads paid orders from the database, so
+Paid-order messages carry no buyer name, phone or address (owner's decision, 23/12/2026); the
+button opens the order in the admin. Unusual addresses are sent for approval by pgah_review.py. One worker thread reads paid orders from the database, so
 every way of getting paid is covered and a message that failed is sent again, also after a
 restart. The bot token and chat id live in the environment only (nhap-telegram.py).
 """
@@ -86,10 +86,11 @@ class TelegramMixin:
         def loop():
             while True:
                 self.telegram_wake.clear()
-                try:
-                    self.telegram_once()
-                except Exception:
-                    log.exception('telegram worker failed')
+                for job in (self.telegram_once, self.review_once):
+                    try:
+                        job()
+                    except Exception:
+                        log.exception('telegram worker failed')
                 self.telegram_wake.wait(30)
         threading.Thread(target=loop, daemon=True).start()
 
@@ -125,8 +126,8 @@ class TelegramMixin:
 
     def admin_telegram_page(self, msg=''):
         e = html.escape
-        out = ['<header><div><h1>Thông báo Telegram</h1><p>Bot nhắn cho shop ngay khi khách trả tiền xong. Tin không có tên, '
-               'số điện thoại và địa chỉ của khách.</p></div></header>']
+        out = ['<header><div><h1>Thông báo Telegram</h1><p>Bot nhắn cho shop ngay khi khách trả tiền xong. Địa chỉ bất thường '
+               'được gửi kèm nút Duyệt. Không tin nào có tên và số điện thoại của khách.</p></div></header>']
         if msg:
             out.append(f'<div class="msg" role="status">{e(msg)}</div>')
         command = '<code>sudo python3 /opt/pgah-shop/nhap-telegram.py</code>'

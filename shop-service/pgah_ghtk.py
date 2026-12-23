@@ -60,32 +60,25 @@ def to_int(value, default=None):
         return default
 
 
-WARD_TYPE_RE = re.compile(r'(phường|xã|thị trấn|đặc khu)\b', re.I)
 WARD_SHORT_RE = re.compile(r'(p|x|tt)(?:\.\s*|\s+)(?=\S)', re.I)
 WARD_FULL = {'p': 'Phường', 'x': 'Xã', 'tt': 'Thị trấn'}
 
 
 def clean_order(order):
-    """Copy of the order as it is sent to GHTK: tidy commas and spaces, Vietnamese phone starting with 0."""
+    """Copy of the order as it is sent to GHTK: tidy commas and spaces, "P. X" as
+    "Phường X", Vietnamese phone starting with 0."""
     o = dict(order)
     for k in ('address', 'ward', 'province'):
         text = re.sub(r'\s+', ' ', unicodedata.normalize('NFC', o[k] or ''))
         o[k] = re.sub(r'\s*,(?:\s*,)*\s*', ', ', text).strip(' ,')
+    m = WARD_SHORT_RE.match(o['ward'])
+    if m:
+        o['ward'] = f'{WARD_FULL[m[1].lower()]} {o["ward"][m.end():]}'
     digits = re.sub(r'\D', '', o['phone'] or '')
     m = re.fullmatch(r'840?([1-9]\d{8,9})', digits)
     if m:
         o['phone'] = '0' + m[1]
     return o
-
-
-def ward_guesses(ward):
-    """Full names to try for a ward typed without its type ("Phú Mỹ", "P. Phú Mỹ")."""
-    if not ward or WARD_TYPE_RE.match(ward):
-        return []
-    m = WARD_SHORT_RE.match(ward)
-    if m:
-        return [f'{WARD_FULL[m[1].lower()]} {ward[m.end():]}']
-    return [f'{t} {ward}' for t in ('Phường', 'Xã', 'Đặc khu')]
 
 
 class Ghtk:
@@ -144,24 +137,6 @@ class Ghtk:
         if amount is None:
             raise GhtkUnknown('no fee')
         return amount
-
-    def create_any_ward(self, partner_id, order, *args):
-        """create(), and when GHTK refuses an address whose ward was typed without its type, try the
-        full names in turn. A refusal means nothing was created, so at most one shipment results.
-        Returns (result, ward used)."""
-        try:
-            return self.create(partner_id, order, *args), order['ward']
-        except GhtkError as exc:
-            if exc.code in ('AUTH', 'ORDER_ID_EXIST'):
-                raise
-            first = exc
-        for ward in ward_guesses(order['ward']):
-            try:
-                return self.create(partner_id, {**order, 'ward': ward}, *args), ward
-            except GhtkError as exc:
-                if exc.code in ('AUTH', 'ORDER_ID_EXIST'):
-                    raise
-        raise first
 
     def create(self, partner_id, order, weight_g, value, product_name):
         """Create the shipment. The shop pays shipping and nothing is collected from the buyer."""

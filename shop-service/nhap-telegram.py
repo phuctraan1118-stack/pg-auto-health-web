@@ -13,6 +13,7 @@ import urllib.request
 
 ENVF = '/etc/pgah-shop.env'
 WAIT_SECONDS = 300
+PAUSE_FILE = '/run/pgah-telegram-pause'   # dịch vụ shop tạm ngừng đọc tin của bot khi có tệp này
 
 
 def call(base, token, method, **payload):
@@ -29,10 +30,10 @@ def call(base, token, method, **payload):
 
 def find_chat(base, token, code):
     """The chat where the owner sent the one-time code, so nobody else can take the notifications."""
-    offset, end = None, time.time() + WAIT_SECONDS
+    offset, end, busy_until = None, time.time() + WAIT_SECONDS, time.time() + 45
     while time.time() < end:
         status, updates = call(base, token, 'getUpdates', timeout=10, **({'offset': offset} if offset else {}))
-        if status == 409:
+        if status == 409 and time.time() > busy_until:     # lần đọc cuối của dịch vụ shop kéo dài tối đa 25 giây
             sys.exit('Bot này đang được một chương trình khác dùng. Tạo bot mới ở BotFather rồi chạy lại.')
         for u in updates or ():
             offset = u['update_id'] + 1
@@ -63,7 +64,13 @@ def main():
     code = 'PG' + secrets.token_hex(4)
     print(f'\nĐã thấy bot @{bot["username"]}. Mở liên kết này rồi bấm Start (Bắt đầu):\n\n  https://t.me/{bot["username"]}?start={code}\n')
     print(f'Hoặc nhắn cho bot đúng chữ: {code}\nĐang chờ tin của anh, tối đa 5 phút...', flush=True)
-    chat = find_chat(base, token, code)
+    try:
+        with open(PAUSE_FILE, 'w'):
+            pass
+        chat = find_chat(base, token, code)
+    finally:
+        if os.path.exists(PAUSE_FILE):
+            os.unlink(PAUSE_FILE)
     status, _ = call(base, token, 'sendMessage', chat_id=chat['id'], text='Đã nối với shop PG Auto Health. Đơn đã thanh toán sẽ báo về đây.')
     if status != 200:
         sys.exit('Bot chưa gửi được tin cho anh, chưa lưu gì.')

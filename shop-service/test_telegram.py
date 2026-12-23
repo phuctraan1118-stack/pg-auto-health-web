@@ -15,7 +15,7 @@ class TelegramTests(unittest.TestCase):
             'TELEGRAM_ENDPOINT': f'http://127.0.0.1:{self.srv.server_port}'})
         self.env.start(); self.app = shop.App(shop.Config())
     def tearDown(self): self.env.stop(); self.srv.shutdown(); self.srv.server_close(); self.tmp.cleanup()
-    def buy(self): return self.app.create_order(dict(name='Khách Bí Mật', phone='0901234567', province='Tây Ninh', ward='Bến Lức', address='14 Đường 7', qty=1, method='bank', agree=True, expected_amount=349000), 'x')[1]['code']
+    def buy(self): return self.app.create_order(dict(name='Khách Bí Mật', phone='0901234567', province='Tây Ninh', ward='Xã Bến Lức', address='14 Đường 7', qty=1, method='bank', agree=True, expected_amount=349000), 'x')[1]['code']
     def pay(self, code, id=1): self.app.handle_sepay('Apikey k', dict(id=id, transferType='in', transferAmount=349000, content=code))
     def wait(self, n):
         end = time.time() + 5

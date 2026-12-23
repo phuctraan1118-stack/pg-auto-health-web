@@ -98,10 +98,11 @@ class GhtkTests(unittest.TestCase):
     def test_refusal_returns_to_queue(self):
         c = self.order(); self.fake.mode = 'refuse'; ok, msg = self.app.ship_create(c)
         self.assertFalse(ok); self.assertIn('Sai địa chỉ', msg); self.assertEqual(pgah_admin.bucket(self.row(c)), 'ship')
-        self.fake.mode = 'ok'; self.assertTrue(self.app.ship_create(c)[0])
+        self.fake.mode = 'ok'; self.assertIn('cần duyệt', self.app.ship_create(c)[1]); self.assertEqual(len(self.fake.posts), 1)
+        v = self.app.address_review(self.row(c)); self.assertTrue(self.app.address_approve(c, v['mark'], '0')[0]); self.assertTrue(self.app.ship_create(c)[0])
     def test_bad_token_and_unpaid(self):
         c = self.order(); self.app.cfg.ghtk_token = 'bad'; self.assertIn('mã kết nối', self.app.ship_create(c)[1])
-        self.assertEqual(pgah_admin.bucket(self.row(c)), 'ship'); self.app.cfg.ghtk_token = 'tok'
+        self.assertEqual(pgah_admin.bucket(self.row(c)), 'ship'); self.assertFalse(self.app.address_review(self.row(c))['locked']); self.app.cfg.ghtk_token = 'tok'
         for kw in (dict(status='pending'), dict(fulfilment='cancelled'), dict(fulfilment='done')):
             self.assertFalse(self.app.ship_create(self.order(**kw))[0])
         self.assertEqual(self.fake.posts, [])
@@ -138,28 +139,16 @@ class GhtkTests(unittest.TestCase):
     def test_fee_refusal_has_no_confirm_button(self):
         c = self.order(); self.fake.fee_error = 'Kiểm tra tên tỉnh'; page = self.app.admin_orders_page({'open': c})
         self.assertIn('Kiểm tra tên tỉnh', page); self.assertNotIn('Xác nhận tạo vận đơn', page)
-    def test_ward_without_type_is_completed(self):
-        self.fake.wards = {'Phường Phú Mỹ'}
-        kw = dict(phone='+84912345678', address='Cảng A, đường B,', province='TP. Hồ Chí Minh')
-        for ward in ('Phú Mỹ', 'P. Phú Mỹ', 'p Phú Mỹ', 'Phú Mỹ,'):
-            c = self.order(ward=ward, **kw); page = self.app.admin_orders_page({'open': c})
-            self.assertIn('0912345678, Cảng A, đường B, ', page); self.assertIn('Xác nhận tạo vận đơn', page); self.assertIn('35.000đ', page)
-            self.assertIn('Gửi GHTK: 0912345678', self.app.admin_ship_review([c])); n = len(self.fake.orders)
-            ok, msg = self.app.ship_create(c); self.assertTrue(ok); self.assertIn('Phường Phú Mỹ', msg); o = self.fake.posts[-1]['order']
-            self.assertEqual((o['ward'], o['tel'], o['address'], len(self.fake.orders)), ('Phường Phú Mỹ', '0912345678', 'Cảng A, đường B', n + 1))
-            self.assertEqual(self.row(c)['ward'], ward)                                 # what the buyer typed is kept
-    def test_ward_retry_stops(self):
-        self.fake.wards = set(); c = self.order(ward='Phú Mỹ'); ok, msg = self.app.ship_create(c)
-        self.assertFalse(ok); self.assertIn('Sai phường xã', msg); self.assertEqual(len(self.fake.posts), 4); self.assertEqual(pgah_admin.bucket(self.row(c)), 'ship')
-        self.app.ship_create(self.order(ward='Xã Khác')); self.assertEqual(len(self.fake.posts), 5)      # a full name is not second-guessed
-        self.fake.wards = {'Xã Mẫu'}; self.fake.mode = 'lost'; c = self.order(ward='Mẫu'); self.app.ship_create(c)
-        self.assertEqual((len(self.fake.posts), pgah_admin.bucket(self.row(c))), (8, 'trouble')); self.fake.mode = 'ok'     # unclear answer: no more tries
-        self.assertTrue(self.app.ship_create(c)[0]); self.assertEqual(len(self.fake.orders), 1)
+    def test_address_is_tidied(self):
+        c = self.order(ward='P. Phú Mỹ,', phone='+84912345678', address='Cảng A, đường B,', province='TP. Hồ Chí Minh')
+        page = self.app.admin_orders_page({'open': c}); self.assertIn('0912345678, Cảng A, đường B, Phường Phú Mỹ', page)
+        self.assertIn('Gửi GHTK: 0912345678', self.app.admin_ship_review([c])); self.assertTrue(self.app.ship_create(c)[0])
+        o = self.fake.posts[-1]['order']; self.assertEqual((o['ward'], o['tel'], o['address']), ('Phường Phú Mỹ', '0912345678', 'Cảng A, đường B'))
+        self.assertEqual(self.row(c)['ward'], 'P. Phú Mỹ,')                             # what the buyer typed is kept
     def test_good_address_is_left_alone(self):
         c = self.order(); self.assertNotIn('Đã tự sửa', self.app.admin_orders_page({'open': c})); self.assertEqual(len(self.fake.fees), 1)
         for a, b in (('+84 912 345 678', '0912345678'), ('840912345678', '0912345678'), ('0845646648', '0845646648'), ('02723888999', '02723888999')):
             self.assertEqual(pgah_ghtk.clean_order(dict(phone=a, address='', ward=None, province=''))['phone'], b)
-        self.assertEqual(pgah_ghtk.ward_guesses('Xuân Lộc')[0], 'Phường Xuân Lộc')
     def test_link_does_not_rely_on_ghtk_phone(self):
         t = dict(label_id='S9.X.8', partner_id='', status='3', modified='2026-12-23 08:00:00', ship_money='31500', customer_tel='0900000030', customer_fullname='Người Khác', address='2 Đường C')
         self.fake.tracking['15000888'] = t; c = self.order(name='Hồ Mẫu'); link = lambda c, **k: self.app.ship_link(c, '15000888', **k)

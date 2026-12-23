@@ -51,6 +51,7 @@ import pgah_admin
 import pgah_bank
 import pgah_kol
 import pgah_sales
+import pgah_review
 import pgah_telegram
 import pgah_email
 import pgah_ghtk
@@ -257,7 +258,7 @@ class Store:
         if folder:
             os.makedirs(folder, exist_ok=True)
         with self.connect() as db:
-            db.executescript(SCHEMA + pgah_telegram.SCHEMA)
+            db.executescript(SCHEMA + pgah_telegram.SCHEMA + pgah_review.SCHEMA)
             columns = {r['name'] for r in db.execute('PRAGMA table_info(orders)')}
             if 'method' not in columns:
                 db.execute("ALTER TABLE orders ADD COLUMN method TEXT NOT NULL DEFAULT 'momo'")
@@ -481,7 +482,7 @@ def build_message(subject, text, html_body, to, reply_to=None):
 # ---------------------------------------------------------------- app
 
 class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixin,
-          pgah_kol.KolAdminMixin, pgah_sales.SalesMixin):
+          pgah_review.ReviewMixin, pgah_kol.KolAdminMixin, pgah_sales.SalesMixin):
     def __init__(self, cfg):
         self.cfg = cfg
         self.store = Store(cfg.db_path)
@@ -1271,6 +1272,7 @@ def main():
     app = App(cfg)
     app.start_polling()
     app.start_telegram()
+    app.start_review()
     server = ThreadingHTTPServer(('127.0.0.1', cfg.port), make_handler(app))
     log.info('pgah-shop on 127.0.0.1:%s open=%s methods=%s momo_endpoint=%s', cfg.port,
              cfg.accepting, ','.join(cfg.methods) or '-', cfg.momo_endpoint)

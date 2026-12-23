@@ -9,6 +9,7 @@ import logging
 import re
 import threading
 import time
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
@@ -99,16 +100,13 @@ def bucket(r):
 
 
 def same_phone(theirs, ours):
-    """Whether GHTK's recipient phone fits ours. GHTK may hide the middle digits ("098***1972"),
-    then only the digits it shows can be compared. Nothing shown means nothing to object to."""
-    def local(text):
-        text = re.sub(r'[^\d*xX]', '', str(text or ''))
-        return re.sub(r'^840?(?=.)', '0', text)
-    theirs, ours = local(theirs), local(ours)
-    if theirs.isdigit() or not theirs:
-        return not theirs or theirs[-9:] == ours[-9:]
-    head, tail = re.match(r'\d*', theirs)[0], re.search(r'\d*$', theirs)[0]
-    return ours.startswith(head) and ours.endswith(tail)
+    theirs, ours = PHONE_DIGITS.sub('', str(theirs or '')), PHONE_DIGITS.sub('', ours or '')
+    return len(theirs) >= 9 and theirs[-9:] == ours[-9:]
+
+
+def same_name(theirs, ours):
+    clean = lambda text: ' '.join(unicodedata.normalize('NFC', str(text or '')).casefold().split())
+    return bool(clean(theirs)) and clean(theirs) == clean(ours)
 
 
 class AdminMixin:
@@ -337,7 +335,7 @@ class AdminMixin:
                     log.exception('GHTK poll failed')
         threading.Thread(target=loop, daemon=True).start()
 
-    def ship_link(self, code, label):
+    def ship_link(self, code, label, force=False):
         """Attach a shipment the owner created by hand on the GHTK website."""
         label = (label or '').strip()
         r = self.order_row(code)
@@ -353,9 +351,14 @@ class AdminMixin:
                 return False, f'GHTK không thấy vận đơn này. {exc}'
             except GhtkUnknown:
                 return False, 'GHTK chưa trả lời, thử lại sau.'
-            if str(t.get('partner_id') or '').strip() != code and not same_phone(t.get('customer_tel'), r['phone']):
-                return False, (f'Vận đơn này có số điện thoại người nhận khác với đơn hàng: GHTK ghi số cuối '
-                               f'{PHONE_DIGITS.sub("", str(t["customer_tel"]))[-3:]}, đơn {code} có số cuối {r["phone"][-3:]}.')
+            # GHTK's API may report another phone than the one on the shipment, so the phone alone never refuses.
+            partner = str(t.get('partner_id') or '').strip()
+            if partner != code and not force:
+                other = ORDER_CODE_RE.match(partner[:len(code)])
+                if other or not (same_name(t.get('customer_fullname'), r['name']) or same_phone(t.get('customer_tel'), r['phone'])):
+                    who = ', '.join(str(t[k]).strip()[:120] for k in ('partner_id', 'customer_fullname', 'address') if t.get(k))
+                    return False, (f'Chưa gắn vì vận đơn không khớp đơn {code}. GHTK ghi: {who or "không có tên người nhận"}. '
+                                   'Nếu đúng là đơn này, đánh dấu "Gắn dù GHTK ghi khác" rồi gắn lại.')
             label = str(t.get('label_id') or label)
             status, fee = pgah_ghtk.to_int(t.get('status'), 1), pgah_ghtk.to_int(t.get('ship_money'))
         with self.store.connect() as db:
@@ -452,7 +455,7 @@ class AdminMixin:
                 return results[0][1], bucket(r) if r else 'ship', codes[0] if r else ''
             lines = [f'Đã tạo {good}/{len(results)} vận đơn.'] + [m for ok, m in results if not ok]
             return ' '.join(lines), 'label' if good else 'ship', ''
-        handlers = {'link': lambda: self.ship_link(code, form.get('label')),
+        handlers = {'link': lambda: self.ship_link(code, form.get('label'), form.get('force') == '1'),
                     'cancel': lambda: self.ship_cancel(code), 'again': lambda: self.ship_again(code),
                     'refresh': lambda: self.ship_refresh(code), 'address': lambda: self.edit_address(code, form)}
         if action not in handlers:
@@ -676,7 +679,8 @@ class AdminMixin:
             out.append('<details><summary>Sửa người nhận</summary>' + self._post('address', code, 'Lưu', inner=fields) + '</details>')
         if not r['ship_label'] and not r['ship_state'] and b in ('ship', 'moving') and r['status'] == 'paid':
             out.append('<details><summary>Đã tạo vận đơn trên GHTK rồi</summary>'
-                       + self._post('link', code, 'Gắn vận đơn', inner='<label for="lb">Mã vận đơn GHTK</label><input id="lb" name="label" required>')
+                       + self._post('link', code, 'Gắn vận đơn', inner='<label for="lb">Mã vận đơn GHTK</label><input id="lb" name="label" required>'
+                                    '<label><input type="checkbox" name="force" value="1"> Gắn dù GHTK ghi khác tên hoặc số điện thoại</label>')
                        + ('<small>Khách sẽ nhận email có mã này.</small>' if r['email'] else '') + '</details>')
         options = ''.join(f'<option value="{k}"{" selected" if r["fulfilment"] == k else ""}>{t}</option>'
                           for k, t in FULFILMENT_VI.items())

@@ -452,16 +452,18 @@ class AdminMixin:
             return None, 'GHTK chưa trả lời, thử lại sau.'
 
     # ------------------------------------------------------------ pages
-    def _shell(self, title, main, orders_waiting):
+    def _shell(self, title, main, orders_waiting, active='orders'):
         with self.store.connect() as db:
             kol = db.execute("SELECT COUNT(*) FROM kols WHERE status='pending'").fetchone()[0]
         badge = lambda n: f'<b>{n}</b>' if n else ''
+        on = lambda name: ' class="on"' if name == active else ''
         return ('<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="robots" content="noindex">'
                 '<meta name="viewport" content="width=device-width,initial-scale=1">'
                 f'<title>{html.escape(title)}</title><style>{CSS}</style></head><body><div class="app"><nav>'
                 '<div class="brand">PG Auto <span>Health</span></div>'
-                f'<a class="on" href="{ADMIN}">Đơn hàng{badge(orders_waiting)}</a>'
-                f'<a href="{ADMIN}/kol">KOL và hoa hồng{badge(kol)}</a></nav>'
+                f'<a{on("orders")} href="{ADMIN}">Đơn hàng{badge(orders_waiting)}</a>'
+                f'<a href="{ADMIN}/kol">KOL và hoa hồng{badge(kol)}</a>'
+                f'<a{on("bank")} href="{ADMIN}/bank">Nhận tiền</a></nav>'
                 f'<main>{main}</main></div><script>{JS}</script></body></html>')
 
     def admin_orders_page(self, query):
@@ -730,6 +732,9 @@ dl{margin:0;background:#f3f5f6;border-radius:12px;padding:14px;display:grid;grid
 details form{display:grid;gap:6px;padding-top:8px}summary{cursor:pointer;min-height:32px;color:#0b6b50;font-weight:500}details dl{margin-top:8px}
 .steps{list-style:none;margin:0;padding:0;display:grid;gap:10px}.steps li{position:relative;padding-left:24px;color:#5f6f79}.steps li.ok{color:#0d1b24}
 .steps li:before{content:"";position:absolute;left:0;top:5px;width:12px;height:12px;border-radius:50%;border:2px solid #94a3ab}.steps li.ok:before{background:#0b6b50;border-color:#0b6b50}
+.narrow{max-width:640px;display:grid;gap:18px}.card{background:#fff;border:1px solid #dfe5e8;border-radius:14px;padding:18px;display:grid;gap:12px}.card form{display:grid;gap:6px}
+.card .soft{justify-self:start}.card .main{margin-top:8px}.qr{display:flex;flex-wrap:wrap;gap:16px;align-items:center}.qr dl{flex:1 1 240px}.qr img{border:1px solid #dfe5e8;border-radius:12px;object-fit:contain;background:#fff}
+.check{display:flex;gap:10px;align-items:center;min-height:44px;font-size:15px;color:#0d1b24}.log{list-style:none;margin:0;padding:0;display:grid;gap:12px}
 .more a{display:inline-block;padding:8px 10px 8px 0}.more a[aria-current]{font-weight:700}.conn p{margin:6px 0;color:#52616b}
 @media(max-width:760px){.app{display:block}nav{flex-direction:row;flex-wrap:wrap;padding:12px}.brand{width:100%;padding-bottom:6px}aside{order:-1}
 .list table,.list tbody{display:block}.list thead{display:none}.list tr{display:grid;gap:8px;padding:14px;border-bottom:1px solid #dfe5e8}.list td{border:0;padding:0;width:auto}tr.on{background:#eefaf6}}

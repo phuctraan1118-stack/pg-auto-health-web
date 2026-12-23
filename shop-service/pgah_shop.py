@@ -16,6 +16,7 @@ Endpoints
   GET  /api/shop/admin                  order queues and detail (HTTP Basic auth), see pgah_admin.py
   GET  /api/shop/admin/ship?code=...    review fees of several orders
   POST /api/shop/admin/ship/<action>    create | link | cancel | again | refresh | address
+  GET  /api/shop/admin/bank             receiving account; POST start | confirm | cancel
   GET  /api/shop/admin/label/<code>     GHTK label PDF
   POST /api/shop/admin/orders/<code>    set fulfilment status (Basic auth)
   GET  /api/shop/kol/check?code=X       is a KOL referral code active (public)
@@ -45,6 +46,7 @@ from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pgah_admin
+import pgah_bank
 import pgah_email
 import pgah_ghtk
 
@@ -91,9 +93,9 @@ class Config:
         self.momo_timeout = env_int('MOMO_TIMEOUT_S', 30)
         # SePay: bank transfer with VietQR; SePay calls our webhook when money arrives.
         self.sepay_api_key = env('SEPAY_API_KEY')
-        self.sepay_bank = env('SEPAY_BANK')          # e.g. MBBank, Vietcombank, ACB
-        self.sepay_account = env('SEPAY_ACCOUNT')    # account (or virtual account) number
-        self.sepay_holder = env('SEPAY_HOLDER')      # account holder name, shown to buyers
+        # (bank, account or virtual account, holder, enabled). Replaced as a whole when the owner
+        # changes it in the admin (pgah_bank.py), so a QR never mixes two accounts.
+        self.sepay_dest = (env('SEPAY_BANK'), env('SEPAY_ACCOUNT'), env('SEPAY_HOLDER'), True)
         self.sepay_qr_base = env('SEPAY_QR_BASE', 'https://qr.sepay.vn/img')
         self.smtp_host = env('SMTP_HOST')
         self.smtp_port = env_int('SMTP_PORT', 465)
@@ -135,7 +137,12 @@ class Config:
 
     @property
     def sepay_ready(self):
-        return bool(self.sepay_api_key and self.sepay_bank and self.sepay_account)
+        return self.sepay_set and self.sepay_dest[3]
+
+    @property
+    def sepay_set(self):
+        """An account is known; buyers of existing orders can still pay when new transfers are off."""
+        return bool(self.sepay_api_key and self.sepay_dest[0] and self.sepay_dest[1])
 
     @property
     def ghtk_ready(self):
@@ -211,6 +218,11 @@ CREATE TABLE IF NOT EXISTS kol_payouts (
   at TEXT NOT NULL,
   amount INTEGER NOT NULL,
   note TEXT
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,            -- sepay: [bank, account, holder, enabled]
+  value TEXT NOT NULL,
+  at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -452,7 +464,7 @@ def build_message(subject, text, html_body, to, reply_to=None):
 
 # ---------------------------------------------------------------- app
 
-class App(pgah_admin.AdminMixin):
+class App(pgah_admin.AdminMixin, pgah_bank.BankMixin):
     def __init__(self, cfg):
         self.cfg = cfg
         self.store = Store(cfg.db_path)
@@ -461,6 +473,7 @@ class App(pgah_admin.AdminMixin):
         self.fee_cache = {}
         self.hits = {}
         self.lock = threading.Lock()
+        self.load_bank()
 
     # rate limit for order creation, per client IP
     def allow(self, ip):
@@ -569,9 +582,10 @@ class App(pgah_admin.AdminMixin):
     def bank_info(self, code, amount):
         from urllib.parse import urlencode
         c = self.cfg
-        qr = c.sepay_qr_base + '?' + urlencode({'acc': c.sepay_account, 'bank': c.sepay_bank,
+        bank, account, holder, _ = c.sepay_dest
+        qr = c.sepay_qr_base + '?' + urlencode({'acc': account, 'bank': bank,
                                                  'amount': amount, 'des': code, 'template': 'compact'})
-        return {'bank': {'name': c.sepay_bank, 'account': c.sepay_account, 'holder': c.sepay_holder,
+        return {'bank': {'name': bank, 'account': account, 'holder': holder,
                          'content': code, 'qr_url': qr}}
 
     def handle_sepay(self, auth_header, payload):
@@ -700,7 +714,7 @@ class App(pgah_admin.AdminMixin):
                   'vat_rate_bps': row['vat_rate_bps'], 'vat_amount': row['vat_amount'],
                   'discount_amount': row['discount_amount'], 'kol_code': row['kol_code'],
                   'vat_included': bool(row['vat_included'])}
-        if row['method'] == 'bank' and row['status'] == 'pending' and self.cfg.sepay_ready:
+        if row['method'] == 'bank' and row['status'] == 'pending' and self.cfg.sepay_set:
             result.update(self.bank_info(row['code'], row['amount']))
         return 200, result
 
@@ -1147,7 +1161,7 @@ def make_handler(app):
                                      {'WWW-Authenticate': 'Basic realm="pgah-shop"'})
                 return self.send(200, app.admin_kol_page(clean(self.query().get('msg'), 200)),
                                  'text/html; charset=utf-8')
-            if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/ship') \
+            if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/ship', f'{PREFIX}/admin/bank') \
                     or path.startswith(f'{PREFIX}/admin/label/'):
                 if not app.admin_ok(self.headers.get('Authorization')):
                     return self.send(401, 'Unauthorized', 'text/plain; charset=utf-8',
@@ -1157,6 +1171,9 @@ def make_handler(app):
                     if pdf is None:
                         return self.send(502, error, 'text/plain; charset=utf-8')
                     return self.send(200, pdf, 'application/pdf')
+                if path.endswith('/bank'):
+                    return self.send(200, app.admin_bank_page(clean(self.query().get('msg'), 300)),
+                                     'text/html; charset=utf-8')
                 if path.endswith('/ship'):
                     from urllib.parse import parse_qs, urlsplit
                     page = app.admin_ship_review(parse_qs(urlsplit(self.path).query).get('code', []))
@@ -1220,6 +1237,9 @@ def make_handler(app):
                 error = app.admin_kol_action(path.rsplit('/', 1)[1], form)
                 target = f'{PREFIX}/admin/kol' + (f'?msg={quote(error)}' if error else '')
                 return self.send(303, None, extra={'Location': target})
+            if path.startswith(f'{PREFIX}/admin/bank/'):
+                msg = app.admin_bank_action(path.rsplit('/', 1)[1], form)
+                return self.send(303, None, extra={'Location': f'{PREFIX}/admin/bank?msg={quote(msg)}'})
             if path.startswith((f'{PREFIX}/admin/orders/', f'{PREFIX}/admin/ship/')):
                 name = path.rsplit('/', 1)[1]
                 if path.startswith(f'{PREFIX}/admin/ship/'):

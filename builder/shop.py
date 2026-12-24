@@ -28,7 +28,7 @@ SELLER = {
     'company': 'Công ty Cổ phần Truyền thông Phạm Gia Media',
     'tax_id': '1102098797',
     'address': 'Số 14 đường số 7, KDC đường 10, xã Bến Lức, tỉnh Tây Ninh, Việt Nam',  # như ĐKKD / online.gov.vn
-    'phone': '0853 202 202',
+    'phone': '0965 000 068',
     'email': 'phamgiamediajsc@gmail.com',
     'delivery_time': TODO,    # ví dụ: nội thành 1–2 ngày, tỉnh 2–5 ngày
     'carrier': TODO,          # đơn vị vận chuyển

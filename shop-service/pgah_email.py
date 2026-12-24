@@ -10,7 +10,7 @@ SELLER = {
     'company': 'Công ty Cổ phần Truyền thông Phạm Gia Media',
     'tax_id': '1102098797',
     'address': 'Số 14 đường số 7, KDC đường 10, xã Bến Lức, tỉnh Tây Ninh, Việt Nam',
-    'phone': '0853 202 202',
+    'phone': '0965 000 068',
     'hotline': '0845 646 648',   # hỗ trợ khách, có Zalo (chủ shop 15/12)
     'hotline_href': '+84845646648',
 }

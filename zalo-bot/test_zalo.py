@@ -16,9 +16,11 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pgah_zalo as z
+import zalo_admin
 import zalo_ai
 import zalo_car
 import zalo_gemini
+import zalo_web
 
 U = '246845883529197922'
 
@@ -552,6 +554,114 @@ class Rules(unittest.TestCase):
         self.assertIn('trong giờ', zalo_ai.moment(datetime(2026, 12, 23, 8, 0)))
         self.assertIn('ngoài giờ', zalo_ai.moment(datetime(2026, 12, 23, 17, 30)))
         self.assertIn('ngoài giờ', zalo_ai.moment(datetime(2026, 12, 27, 10, 0)))
+
+
+class Website(Base):
+    def post(self, name, ip='1.1.1.1', same_site=True, **data):
+        return self.app.web.handle(name, json.dumps(data).encode(), ip, same_site)
+
+    def form(self, **over):
+        return call('mo_don_hang', **{'so_bo': 2, 'ma_gioi_thieu': 'an 10', 'ho_ten': '', 'dia_chi': '', 'phuong_xa': '', 'tinh_thanh': '', **over})
+
+    def test_chat_masks_and_keeps_history(self):
+        Fake.ai_script = [say('Dạ có ạ'), say('349.000đ ạ')]
+        status, a = self.post('chat', tin='Số em 0901234567, xe Vios dùng được không?')
+        self.assertEqual((status, a['tra_loi']), (200, 'Dạ có ạ'))
+        self.post('chat', tin='Giá?', phien=a['phien'])
+        sent = Fake.ai_requests[1]
+        self.assertNotIn('0901234567', json.dumps(Fake.ai_requests))
+        self.assertEqual([s['type'] for s in sent['input']], ['user_input', 'model_output', 'user_input'])
+        self.assertIn('website pgautohealth.com', sent['system_instruction'])
+        self.assertIn('mo_don_hang', [t['name'] for t in sent['tools']])
+        self.assertEqual(Fake.sent, [])                 # nothing goes to Zalo
+
+    def test_zalo_does_not_get_the_order_tool(self):
+        Fake.ai_script = [say('Dạ')]
+        self.app.ai.reply('gemini-helium', [], [('khach', 'alo')], datetime.now(), {}, lambda usd: None)
+        self.assertNotIn('mo_don_hang', json.dumps(Fake.ai_requests))
+
+    def test_order_form_opens_without_an_order(self):
+        Fake.ai_script = [self.form(tinh_thanh='Hà Nội'), say('Mời anh/chị điền phiếu')]
+        _, a = self.post('chat', tin='Mua 2 bộ, mã an 10')
+        self.assertEqual((a['phieu']['so_bo'], a['phieu']['ma'], a['phieu']['tinh']), (2, 'AN10', 'Hà Nội'))
+        self.assertIn('chưa có đơn nào', json.dumps(Fake.ai_requests[1], ensure_ascii=False))
+        Fake.ai_script = [self.form(so_bo=51), say('Tối đa 50 bộ')]
+        self.assertNotIn('phieu', self.post('chat', tin='Mua 51 bộ')[1])
+
+    def test_order_state_comes_from_the_shop(self):
+        db = sqlite3.connect(self.cfg.orders_db)
+        db.execute("INSERT INTO orders VALUES('PG00000001','2026-12-24T09:00:00+07:00','pending','new',1,349000,NULL,'0901234567','Tên Khách','Địa chỉ khách')")
+        db.commit()
+        db.close()
+        for code, words in (('PG00000001', 'chưa được duyệt'), ('PG12345678', 'đơn đã được duyệt')):
+            Fake.ai_script = [say('Dạ')]
+            self.post('chat', tin='Tôi chuyển tiền rồi', don=code)
+            system = Fake.ai_requests[-1]['system_instruction']
+            self.assertIn(words, system.split('ĐƠN TRONG KHUNG CHAT:')[-1])
+            self.assertIn('349.000đ', system.split('ĐƠN TRONG KHUNG CHAT:')[-1])
+            self.assertNotIn('Tên Khách', system)
+        Fake.ai_script = [say('Dạ')]
+        self.post('chat', tin='alo', don="PG1' OR 1=1")
+        self.assertNotIn('ĐƠN TRONG KHUNG CHAT: ', Fake.ai_requests[-1]['system_instruction'])
+
+    def test_call_back(self):
+        Fake.ai_script = [call('chuyen_nhan_vien', ly_do='khieu_nai', tom_tat='Hàng lỗi, gọi 0901234567'), say('Mời để lại số')]
+        _, a = self.post('chat', tin='Hàng lỗi rồi')
+        self.assertTrue(a['lien_he'])
+        self.assertEqual(self.post('goi-lai', phien=a['phien'], sdt='123')[0], 422)
+        self.assertEqual(Fake.tg, [])
+        self.assertEqual(self.post('goi-lai', phien=a['phien'], sdt='0901 234 567')[0], 200)
+        self.assertEqual(len(Fake.tg), 1)
+        self.assertIn('Khiếu nại', Fake.tg[0])
+        self.assertNotIn('0901234567', Fake.tg[0])
+        page = zalo_admin.page(self.app, {'u': a['phien']})
+        self.assertIn('0901234567', page)
+        self.assertIn('Khách web', page)
+        self.app.forget(a['phien'])
+        self.assertNotIn('0901234567', zalo_admin.page(self.app, {'u': a['phien']}))
+        self.assertEqual([self.post('goi-lai', sdt='0901234567')[0] for _ in range(3)], [200, 200, 429])
+
+    def test_guards(self):
+        self.assertEqual(self.post('chat', same_site=False, tin='a')[0], 403)
+        self.assertEqual(self.post('khac', tin='a')[0], 404)
+        self.assertEqual(self.post('chat', tin='a' * 1001)[0], 422)
+        self.assertEqual(self.app.web.handle('chat', b'[]', '1', True)[0], 400)
+        Fake.ai_script = [say('Dạ')]
+        made_up = 'web-' + '0' * 32
+        self.assertNotEqual(self.post('chat', tin='a', phien=made_up)[1]['phien'], made_up)
+        zalo_admin.action(self.app, 'web', {'web': 'off'})
+        self.assertEqual(self.post('chat', tin='a')[0], 503)
+
+    def test_limits(self):
+        Fake.ai_script = [say('Dạ')] * 60
+        got = [self.post('chat', ip='9.9.9.9', tin='a')[0] for _ in range(41)]
+        self.assertEqual((got.count(200), got[-1]), (40, 429))
+        self.assertEqual(self.post('chat', ip='8.8.8.8', tin='a')[0], 200)
+        asked = len(Fake.ai_requests)
+        self.app.web.spend(1.0)                         # a tenth of the 10 USD month
+        self.assertTrue(self.post('chat', ip='7.7.7.7', tin='a')[1]['lien_he'])
+        self.assertEqual(len(Fake.ai_requests), asked)
+        self.assertFalse(self.app.cap_reached())        # Zalo goes on
+
+    def test_ai_down(self):
+        Fake.bad_keys = {k: (400, 'invalid', 'bad request') for k in self.cfg.ai_keys}
+        status, a = self.post('chat', tin='a')
+        self.assertEqual((status, a['tra_loi'], a['lien_he']), (200, zalo_web.TROUBLE, True))
+        self.assertFalse(self.app.web.busy)
+
+    def test_over_http(self):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), z.make_handler(self.app))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f'http://127.0.0.1:{server.server_port}/api/tu-van/'
+        self.assertEqual(json.load(urllib.request.urlopen(base + 'trang-thai')), {'bat': True})
+        Fake.ai_script = [say('Dạ')]
+        req = urllib.request.Request(base + 'chat', json.dumps({'tin': 'alo'}).encode(), {'Origin': self.cfg.public_base, 'X-Real-IP': '1.2.3.4'})
+        self.assertEqual(json.load(urllib.request.urlopen(req))['tra_loi'], 'Dạ')
+        self.assertIn(('chat', '1.2.3.4'), self.app.web.hits)
+        with self.assertRaises(urllib.error.HTTPError):
+            urllib.request.urlopen(urllib.request.Request(base + 'chat', b'{"tin":"a"}', {'Origin': 'https://xau.com'}))
 
 
 if __name__ == '__main__':

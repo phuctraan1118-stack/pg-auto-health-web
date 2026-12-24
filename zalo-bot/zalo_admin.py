@@ -1,4 +1,4 @@
-"""Admin page of the Zalo assistant. Works without JavaScript.
+"""Admin page of the assistant (Zalo and website chat). Works without JavaScript.
 
 pgah_ui.py and pgah_icons.py are copies of the shop admin's files, so that the two services install separately.
 """
@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 import zalo_ai
 import zalo_trial
+import zalo_web
 from pgah_icons import icon
 from pgah_ui import CSS, LOGO
 
@@ -19,6 +20,10 @@ MODES = {'off': ('Tắt', 'Bot chỉ ghi lại tin, không trả lời ai.'),
          'on': ('Bật cho mọi khách', 'Bot trả lời tất cả khách nhắn vào OA.')}
 WHO = {'khach': 'Khách', 'bot': 'Bot', 'shop': 'Shop'}
 e = html.escape
+
+
+def name(user_id):
+    return f'Khách {"web " if zalo_web.is_web(user_id) else ""}{e(user_id[-4:])}'
 
 
 def when(t):
@@ -53,7 +58,12 @@ def controls(app):
     modes = ''.join(f'<label class="choice"><input type="radio" name="mode" value="{k}"{" checked" if app.mode == k else ""}>'
                     f'<span><b>{n}</b><small>{d}</small></span></label>' for k, (n, d) in MODES.items())
     models = ''.join(f'<option value="{k}"{" selected" if app.model == k else ""}>{n}</option>' for k, (n, _) in zalo_ai.MODELS.items())
-    return (f'<section class="card"><h2>Bot</h2>{post("mode", "Lưu", modes)}</section>'
+    web = app.web.on
+    calls = f'{app.web.spent_today():.2f} / {app.web.day_cap:.2f} USD'
+    return (f'<section class="card"><h2>Bot trên Zalo</h2>{post("mode", "Lưu", modes)}</section>'
+            f'<section class="card"><h2>Bot trên website</h2><p>{"Đang bật" if web else "Đang tắt, khung chat không hiện"}. AI hôm nay: {calls}.</p>'
+            + post('web', 'Tắt khung chat' if web else 'Bật khung chat', hidden('web', 'off' if web else 'on'), 'soft')
+            + '<small>Mỗi ngày website dùng tối đa một phần mười hạn mức tháng, để người phá không làm bot Zalo hết lượt.</small></section>'
             f'<section class="card"><h2>Kết nối</h2>{status(app)}</section>'
             f'<section class="card"><h2>Chi phí AI tháng này</h2><p><b class="big">{usd:.2f} USD</b> cho {replies} câu trả lời</p>'
             + post('ai', 'Lưu', f'<label>Hạn mức mỗi tháng (USD)<input name="cap" inputmode="decimal" value="{app.cap_usd:g}"></label>'
@@ -67,12 +77,12 @@ def chats(app, opened):
         rows = db.execute("SELECT u.*, (SELECT text FROM messages m WHERE m.user_id=u.id ORDER BY id DESC LIMIT 1) last FROM users u"
                           ' ORDER BY (waiting IS NULL), last_at DESC LIMIT 50').fetchall()
     if not rows:
-        return '<section class="card"><h2>Hội thoại</h2><p>Chưa có tin nào. Khách nhắn vào OA thì hội thoại hiện ở đây.</p></section>'
+        return '<section class="card"><h2>Hội thoại</h2><p>Chưa có tin nào. Khách nhắn vào OA hoặc khung chat trên web thì hội thoại hiện ở đây.</p></section>'
     items = []
     for r in rows:
         tag = ('<span class="tag wait">Cần trả lời</span>' if r['waiting'] else '<span class="tag go">Shop đang trả lời</span>' if r['paused_until'] > now else '')
         tag += '<span class="tag">Dùng thử</span>' if r['tester'] else ''
-        items.append(f'<li{" class=on" if r["id"] == opened else ""}><a href="{ADMIN}?u={e(r["id"])}#chat"><span class="line"><b>Khách {e(r["id"][-4:])}</b>{tag}</span>'
+        items.append(f'<li{" class=on" if r["id"] == opened else ""}><a href="{ADMIN}?u={e(r["id"])}#chat"><span class="line"><b>{name(r["id"])}</b>{tag}</span>'
                      f'<small>{when(r["last_at"])} · {e((r["last"] or "")[:90])}</small></a></li>')
     return f'<section class="card"><h2>Hội thoại</h2><ul class="people">{"".join(items)}</ul></section>'
 
@@ -81,19 +91,24 @@ def chat(app, user_id):
     with app.db() as db:
         user = db.execute('SELECT * FROM users WHERE id=?', (user_id,)).fetchone()
         rows = db.execute('SELECT * FROM (SELECT * FROM messages WHERE user_id=? ORDER BY id DESC LIMIT 80) ORDER BY id', (user_id,)).fetchall()
+        phones = db.execute('SELECT * FROM callbacks WHERE user_id=? ORDER BY id DESC LIMIT 5', (user_id,)).fetchall()
     if not user:
         return ''
     lines = ''.join(f'<li class="{r["role"]}"><small>{WHO[r["role"]]} · {when(r["at"])}</small><p>{e(r["text"])}</p>'
                     + (f'<small class="bad">Chưa gửi được: {e(r["error"])}</small>' if r['error'] else '') + '</li>' for r in rows)
     uid, paused = hidden('u', user_id), user['paused_until'] > time.time()
-    acts = [post('tester', 'Bỏ dùng thử' if user['tester'] else 'Cho dùng thử', uid, 'soft'),
+    web = zalo_web.is_web(user_id)
+    acts = [] if web else [post('tester', 'Bỏ dùng thử' if user['tester'] else 'Cho dùng thử', uid, 'soft'),
             post('resume', 'Cho bot trả lời lại', uid, 'soft') if paused else post('pause', 'Bot im lặng 12 giờ', uid, 'soft')]
     if user['waiting']:
         acts.append(post('done', 'Đã trả lời xong', uid, 'soft'))
-    acts.append(post('forget', 'Xóa hội thoại', uid, 'soft', 'Xóa hẳn hội thoại này khỏi bot? Tin trong Zalo OA vẫn còn.'))
+    acts.append(post('forget', 'Xóa hội thoại', uid, 'soft', 'Xóa hẳn hội thoại này khỏi bot?' + ('' if web else ' Tin trong Zalo OA vẫn còn.')))
     note = f'<div class="msg note">{e(user["waiting"])}</div>' if user['waiting'] else ''
-    return (f'<section class="card" id="chat"><h2>Khách {e(user_id[-4:])}</h2>{note}<ul class="talk">{lines}</ul><div class="acts">{"".join(acts)}</div>'
-            '<p><a href="https://oa.zalo.me/chatv2" rel="noopener">Trả lời khách trong Zalo OA</a>. Anh trả lời ở đó thì bot tự im lặng 12 giờ với khách này.</p></section>')
+    note += ''.join(f'<p>Khách để lại số lúc {when(r["at"])}: <a href="tel:{e(r["phone"])}"><b>{e(r["phone"])}</b></a></p>' for r in phones)
+    foot = ('Khung chat trên web không có chỗ để shop trả lời. Khách để lại số thì gọi lại cho khách.' if web else
+            '<a href="https://oa.zalo.me/chatv2" rel="noopener">Trả lời khách trong Zalo OA</a>. Anh trả lời ở đó thì bot tự im lặng 12 giờ với khách này.')
+    return (f'<section class="card" id="chat"><h2>{name(user_id)}</h2>{note}<ul class="talk">{lines}</ul><div class="acts">{"".join(acts)}</div>'
+            f'<p>{foot}</p></section>')
 
 
 def answers(app, edit):
@@ -131,7 +146,7 @@ def page(app, query, trial=False):
     if trial:
         title, note, body = 'Thử bot', 'Hỏi bot như một khách mà không gửi gì qua Zalo.', zalo_trial.page(app, sys.modules[__name__])
     else:
-        title, note = 'Bot Zalo', 'Số điện thoại và email của khách được che trước khi lưu. Hội thoại tự xóa sau 90 ngày.'
+        title, note = 'Bot tư vấn', 'Số điện thoại và email trong tin nhắn được che trước khi lưu. Hội thoại tự xóa sau 90 ngày.'
         body = (f'<div class="zalo"><div class="col">{chat(app, opened)}{chats(app, opened)}{answers(app, query.get("edit"))}</div>'
                 f'<div class="col">{controls(app)}</div></div>')
     tabs = ''.join(f'<a{" class=on aria-current=page" if on else ""} href="{ADMIN}{path}">{name}</a>'
@@ -164,6 +179,9 @@ def change(app, name, form):
     if name == 'mode' and form.get('mode') in MODES:
         app.put(mode=form['mode'])
         return {'msg': f'Đã lưu: {MODES[form["mode"]][0]}.'}
+    if name == 'web' and form.get('web') in ('on', 'off'):
+        app.put(web_mode=form['web'])
+        return {'msg': 'Đã bật khung chat trên website.' if form['web'] == 'on' else 'Đã tắt khung chat trên website.'}
     if name == 'ai' and form.get('model') in zalo_ai.MODELS:
         try:
             cap = float(form.get('cap', '').replace(',', '.'))

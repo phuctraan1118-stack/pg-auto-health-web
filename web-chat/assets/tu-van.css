@@ -1,0 +1,74 @@
+/* PG Auto Health: khung chat tư vấn và đặt hàng (tu-van.js dựng phần HTML). Mọi lớp có tiền tố tv-. */
+.tv-b, .tv-p, .tv-hi { font-family: var(--font); direction: ltr; -webkit-font-smoothing: antialiased; }
+.tv-b *, .tv-p *, .tv-hi * { box-sizing: border-box; }
+.tv-b[hidden], .tv-p[hidden], .tv-p [hidden] { display: none !important; }
+
+/* nút mở */
+.tv-b { position: fixed; right: max(24px, env(safe-area-inset-right)); bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 19; display: grid; place-items: center; width: 60px; height: 60px; padding: 0; border: 0; border-radius: 50%; background: linear-gradient(145deg, #5ae9c2, #1fc797 70%); color: #03241b; cursor: pointer; box-shadow: 0 16px 36px -12px rgb(52 224 176 / .7), 0 4px 14px rgb(0 0 0 / .45), inset 0 1px 0 rgb(255 255 255 / .5); transition: transform .25s var(--ease), box-shadow .25s; animation: tv-pop .5s var(--ease) backwards; }
+.tv-b:hover { transform: translateY(-2px); box-shadow: 0 20px 44px -10px rgb(52 224 176 / .85), 0 4px 14px rgb(0 0 0 / .45), inset 0 1px 0 rgb(255 255 255 / .5); }
+.tv-b:active { transform: scale(.96); }
+.tv-b:focus-visible { outline: 3px solid #fff; outline-offset: 3px; border-radius: 50%; }
+.tv-b svg { width: 30px; height: 30px; }
+.tv-b::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid #34e0b0; pointer-events: none; animation: tv-ring 3.2s ease-out 1s infinite; }
+.tv-b i { position: absolute; right: 2px; top: 2px; width: 15px; height: 15px; border-radius: 50%; background: #f2666b; border: 2.5px solid var(--bg); }
+.pgchat-open .tv-b { opacity: 0; visibility: hidden; }
+@keyframes tv-pop { from { opacity: 0; transform: translateY(24px) scale(.6); } }
+@keyframes tv-ring { 0% { transform: scale(1); opacity: .8; } 60%, 100% { transform: scale(1.55); opacity: 0; } }
+
+/* lời chào nhỏ, chỉ máy tính, một lần mỗi lượt ghé */
+.tv-hi { position: fixed; right: 98px; bottom: 28px; z-index: 19; display: flex; align-items: flex-start; max-width: 300px; border-radius: 18px 18px 4px 18px; background: #fff; color: #0b1624; box-shadow: 0 20px 50px -14px rgb(0 0 0 / .8); animation: tv-pop .45s var(--ease) backwards; }
+.tv-hi button { border: 0; background: none; color: inherit; font: 400 15px/21px var(--font); text-align: left; cursor: pointer; }
+.tv-hi button:first-child { padding: 14px 0 14px 18px; } .tv-hi b { display: block; font-weight: 600; }
+.tv-hi button:last-child { flex: none; display: grid; place-items: center; width: 44px; height: 44px; color: #55636f; }
+
+/* khung chat */
+.tv-p { position: fixed; right: 24px; bottom: 24px; z-index: 60; display: flex; flex-direction: column; width: 408px; height: min(700px, calc(100vh - 48px)); height: min(700px, calc(100dvh - 48px)); overflow: hidden; border-radius: 22px; background: #0a1019; color: var(--ink); border: 1px solid rgb(255 255 255 / .13); box-shadow: 0 40px 100px -20px rgb(0 0 0 / .9), 0 0 0 1px rgb(0 0 0 / .4); font-size: 15px; line-height: 22px; animation: tv-in .35s var(--ease); transform-origin: 100% 100%; }
+@keyframes tv-in { from { opacity: 0; transform: translateY(20px) scale(.96); } }
+.tv-h { flex: none; display: flex; align-items: center; gap: 12px; padding: 14px 8px 14px 18px; background: linear-gradient(120deg, #11362f, #0e1d2b 65%); border-bottom: 1px solid rgb(255 255 255 / .09); }
+.tv-h img { width: 42px; height: 42px; border-radius: 12px; }
+.tv-h div { flex: 1; min-width: 0; } .tv-h strong { display: block; font-size: 16px; line-height: 21px; font-weight: 600; letter-spacing: -.01em; }
+.tv-h small { display: flex; align-items: center; gap: 7px; font-size: 13px; line-height: 18px; color: #b3c2cf; } .tv-h small::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--teal); }
+.tv-x { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; color: #c3d0db; cursor: pointer; } .tv-x:hover { background: rgb(255 255 255 / .08); color: #fff; }
+.tv-x + .tv-x { margin-left: -12px; } .tv-p svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; } .tv-x svg { width: 21px; height: 21px; }
+
+.tv-l { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 16px 8px; display: flex; flex-direction: column; gap: 10px; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .2) transparent; }
+.tv-l > * { flex: none; animation: tv-msg .3s var(--ease); } @keyframes tv-msg { from { opacity: 0; transform: translateY(8px); } }
+.tv-m { max-width: 86%; padding: 10px 15px; border-radius: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tv-m.bot { align-self: flex-start; background: #162231; border-bottom-left-radius: 5px; } .tv-m.khach { align-self: flex-end; background: var(--teal); color: #03241b; border-bottom-right-radius: 5px; }
+.tv-m a { color: var(--teal); text-underline-offset: 3px; }
+.tv-d { display: flex; gap: 5px; align-items: center; height: 42px; } .tv-d i { width: 7px; height: 7px; border-radius: 50%; background: #93a2b2; animation: tv-dot 1.1s ease-in-out infinite; } .tv-d i:nth-child(2) { animation-delay: .15s; } .tv-d i:nth-child(3) { animation-delay: .3s; }
+@keyframes tv-dot { 0%, 60%, 100% { transform: none; opacity: .4; } 30% { transform: translateY(-4px); opacity: 1; } }
+.tv-q { display: flex; flex-wrap: wrap; gap: 8px; } .tv-q button { min-height: 40px; padding: 8px 15px; border-radius: 20px; border: 1px solid rgb(52 224 176 / .45); background: rgb(52 224 176 / .07); color: #a8f3dc; font: 500 14px/20px var(--font); cursor: pointer; text-align: left; } .tv-q button:hover { background: rgb(52 224 176 / .17); }
+
+/* thẻ: sản phẩm, phiếu đặt hàng, thanh toán, liên hệ */
+.tv-c { width: 100%; padding: 16px; border-radius: 18px; background: #111b28; border: 1px solid rgb(255 255 255 / .11); }
+.tv-c h3 { margin: 0; font-size: 17px; line-height: 23px; font-weight: 600; letter-spacing: -.01em; } .tv-c p { margin: 4px 0 0; color: #a9b7c4; font-size: 14px; line-height: 20px; }
+.tv-sp { display: grid; grid-template-columns: 92px 1fr; gap: 14px; align-items: center; } .tv-sp img { width: 92px; height: 92px; object-fit: cover; border-radius: 12px; background: #fff; } .tv-sp b { display: block; margin-top: 4px; font-size: 19px; line-height: 25px; color: var(--teal); font-weight: 600; font-variant-numeric: tabular-nums; }
+.tv-go { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; margin-top: 14px; padding: 10px 18px; border: 0; border-radius: 14px; background: var(--teal); color: #03241b; font: 600 15px/20px var(--font); text-decoration: none; cursor: pointer; } .tv-go:hover { background: #5ae9c2; } .tv-go:disabled { opacity: .55; cursor: default; }
+.tv-go.line { background: none; color: var(--ink); border: 1px solid rgb(255 255 255 / .22); } .tv-go.line:hover { background: rgb(255 255 255 / .06); } .tv-go + .tv-go { margin-top: 8px; }
+.tv-f { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; } .tv-f label, .tv-f fieldset { grid-column: 1 / -1; min-width: 0; } .tv-f .half { grid-column: span 1; }
+.tv-f label > span, .tv-f legend { display: block; padding: 0; margin-bottom: 5px; font-size: 13px; line-height: 18px; color: #c3d0db; font-weight: 500; }
+.tv-p input:not([type=radio]):not([type=checkbox]), .tv-p select, .tv-p textarea { display: block; width: 100%; height: 46px; padding: 0 13px; border: 1px solid rgb(255 255 255 / .2); border-radius: 12px; background: #0a121c; color: var(--ink); font: 400 16px/22px var(--font); } .tv-f textarea { height: 66px; padding: 10px 13px; resize: none; }
+.tv-p :is(input, select, textarea):focus { outline: 2px solid var(--teal); outline-offset: 0; border-color: transparent; border-radius: 12px; } .tv-p [aria-invalid=true] { border-color: var(--red) !important; }
+.tv-e { display: block; color: #ff9a9d; font-size: 13px; line-height: 18px; } .tv-e:not(:empty) { margin-top: 5px; }
+.tv-hp { position: absolute; left: -9999px; }
+.tv-n { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; font-weight: 500; } .tv-n div { display: flex; align-items: center; border: 1px solid rgb(255 255 255 / .2); border-radius: 12px; } .tv-n button { width: 44px; height: 44px; border: 0; background: none; color: var(--ink); font: 400 21px/1 var(--font); cursor: pointer; } .tv-n output { min-width: 26px; text-align: center; font-variant-numeric: tabular-nums; }
+.tv-f fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; } .tv-r { display: flex !important; align-items: center; gap: 12px; padding: 11px 13px; border: 1px solid rgb(255 255 255 / .16); border-radius: 12px; cursor: pointer; } .tv-r:has(:checked) { border-color: var(--teal); background: rgb(52 224 176 / .08); } .tv-r input, .tv-a input { flex: none; width: 19px; height: 19px; margin: 0; accent-color: var(--teal); } .tv-r > span { margin: 0 !important; font-size: 15px !important; line-height: 20px !important; color: var(--ink) !important; } .tv-r small { display: block; font-size: 13px; font-weight: 400; color: #a9b7c4; }
+.tv-t { margin: 14px 0 0; padding: 12px 0 0; border-top: 1px solid rgb(255 255 255 / .1); display: grid; gap: 6px; } .tv-t div { display: flex; justify-content: space-between; gap: 16px; font-size: 14px; line-height: 20px; } .tv-t dt { flex: none; color: #a9b7c4; } .tv-t dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; } .tv-t .tv-sum { font-size: 17px; line-height: 24px; font-weight: 600; } .tv-t .tv-sum dt { color: var(--ink); } .tv-t .tv-sum dd { color: var(--teal); }
+.tv-a { display: flex; gap: 11px; margin-top: 14px; font-size: 14px; line-height: 20px; color: #c3d0db; cursor: pointer; } .tv-a a, .tv-c p a, .tv-foot a { color: inherit; text-underline-offset: 3px; }
+.tv-s { display: flex; align-items: center; gap: 10px; margin: 0 -16px 14px; padding: 0 16px 13px; border-bottom: 1px solid rgb(255 255 255 / .1); font-weight: 600; } .tv-s::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--amber); animation: tv-blink 1.6s ease-in-out infinite; } .tv-s.ok::before { background: var(--teal); animation: none; } .tv-s.bad::before { background: var(--red); animation: none; } @keyframes tv-blink { 50% { opacity: .3; } }
+.tv-qr { display: block; width: 216px; height: auto; min-height: 216px; margin: 0 auto; padding: 8px; border-radius: 14px; background: #fff; }
+.tv-t button { margin-left: 8px; min-height: 32px; padding: 0 10px; border: 1px solid rgb(255 255 255 / .22); border-radius: 9px; background: none; color: var(--ink); font: 500 13px/1 var(--font); cursor: pointer; } .tv-t button:hover { background: rgb(255 255 255 / .08); } .tv-t.pay div { align-items: center; min-height: 32px; }
+
+/* ô nhập tin */
+.tv-w { flex: none; display: flex; align-items: flex-end; gap: 8px; margin: 8px 12px 0; padding: 5px 5px 5px 4px; border: 1px solid rgb(255 255 255 / .18); border-radius: 18px; background: #111b28; } .tv-w:focus-within { border-color: var(--teal); }
+.tv-p .tv-w textarea { flex: 1; height: 44px; max-height: 120px; padding: 11px 12px; border: 0; background: none; resize: none; outline: 0; } .tv-w button { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 13px; background: var(--teal); color: #03241b; cursor: pointer; } .tv-w button:disabled { background: #1d2a3a; color: #7f8e9d; cursor: default; } .tv-w svg { width: 21px; height: 21px; }
+.tv-foot { flex: none; margin: 0; padding: 7px 16px calc(11px + env(safe-area-inset-bottom)); text-align: center; font-size: 12px; line-height: 17px; color: #93a2b2; }
+
+@media (max-width: 1023px) { .tv-b { right: max(14px, env(safe-area-inset-right)); bottom: calc(14px + env(safe-area-inset-bottom)); width: 56px; height: 56px; transition: transform .35s var(--ease), opacity .25s; } .tv-b.away { transform: translateX(90px); opacity: 0; } .tv-hi { display: none; } }
+@media (max-width: 600px) { .tv-p { inset: 0; width: auto; height: 100vh; height: 100dvh; border: 0; border-radius: 0; } .pgchat-open body { overflow: hidden; } .tv-h { padding-top: calc(12px + env(safe-area-inset-top)); } }
+/* giống lien-he.css: trang rộng hơn màn điện thoại thì khung chat lệch ra ngoài */
+.hero, .cta { overflow-x: clip; }
+@media (max-width: 480px) { .buy-obd .btn, .buy__info > p > .btn { max-width: 100%; height: auto; min-height: 52px; padding: 12px 20px; white-space: normal; line-height: 1.3; text-align: center; } }
+@media print { .tv-b, .tv-p, .tv-hi { display: none; } }
+@media (prefers-reduced-motion: reduce) { .tv-b, .tv-b::after, .tv-p, .tv-p *, .tv-hi { animation: none !important; transition: none !important; } .tv-b::after { display: none; } }

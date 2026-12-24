@@ -7,6 +7,7 @@ Zalo replaces the refresh token on every use.
 
   GET  /api/zalo/health          liveness, no secrets
   POST /api/zalo/webhook         Zalo events (X-ZEvent-Signature)
+  *    /api/tu-van/...           the chat on the website, see zalo_web.py
   GET  /api/zalo/admin[...]      settings, conversations, shop answers (Basic auth, same password as the shop admin)
 
 Customer phone numbers and email addresses are masked before anything is stored or sent to the AI service.
@@ -33,6 +34,7 @@ import zalo_admin
 import zalo_ai
 import zalo_gemini
 import zalo_trial
+import zalo_web
 
 VN = timezone(timedelta(hours=7))
 PREFIX = '/api/zalo'
@@ -54,7 +56,7 @@ ZALO_LIMIT = 1900               # Zalo accepts 2,000 characters
 
 INTRO = 'Em là trợ lý tự động của PG Auto Health. Câu nào em chưa trả lời được, nhân viên shop sẽ vào trả lời ngay tại đây.'
 SORRY = ('Em đã nhận được tin và báo nhân viên shop. Shop sẽ trả lời anh/chị tại đây trong giờ làm việc '
-         '(8:00–17:30, thứ Hai đến thứ Bảy). Cần gấp, anh/chị gọi 0845 646 648 giúp em.')
+         '(8:00–17:30, thứ Hai đến thứ Bảy). Cần gấp, anh/chị gọi 0965 000 068 giúp em.')
 ONLY_TEXT = 'Em chưa xem được loại tin này nên đã báo nhân viên shop. Anh/chị gõ giúp em câu hỏi bằng chữ thì em trả lời được ngay ạ.'
 
 PHONE = re.compile(r'(?<![A-Za-z0-9])(?:\+?84|0)(?:[\s.\-]?\d){8}[\s.\-]?\d(?!\d)')
@@ -90,6 +92,8 @@ CREATE INDEX IF NOT EXISTS messages_user ON messages(user_id, id);
 CREATE TABLE IF NOT EXISTS answers (id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT NOT NULL, answer TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS spend (month TEXT PRIMARY KEY, usd REAL NOT NULL, replies INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS callbacks (  -- numbers website visitors left on purpose, to be called back
+  id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, user_id TEXT NOT NULL, phone TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lookups (at REAL NOT NULL, user_id TEXT NOT NULL, code TEXT NOT NULL);
 """
 
@@ -171,6 +175,7 @@ class App:
         self.pool = ThreadPoolExecutor(4)
         self.cleaned_at = 0
         self.take_new_refresh_token()
+        self.web = zalo_web.WebChat(self)
 
     # ------------------------------------------------------------ storage
     @contextlib.contextmanager
@@ -274,11 +279,11 @@ class App:
             raise ZaloError(f'Zalo báo lỗi {code}: {str(res.get("message") or "")[:120]}', code)
 
     # ------------------------------------------------------------ Telegram
-    def telegram(self, text):
+    def telegram(self, text, buttons=None):
         c = self.cfg
         if not (c.tg_token and c.tg_chat):
             return False
-        payload = {'chat_id': c.tg_chat, 'text': text, 'reply_markup': {'inline_keyboard': [[
+        payload = {'chat_id': c.tg_chat, 'text': text, 'reply_markup': {'inline_keyboard': [buttons or [
             {'text': 'Trả lời trong Zalo OA', 'url': 'https://oa.zalo.me/chatv2'},
             {'text': 'Xem hội thoại', 'url': c.public_base + PREFIX + '/admin'}]]}}
         try:
@@ -303,6 +308,15 @@ class App:
                 db.execute('UPDATE users SET handoff_at=? WHERE id=?', (now, user_id))
 
     # ------------------------------------------------------------ orders (read only)
+    def order_row(self, code):
+        orders = sqlite3.connect(f'file:{urllib.parse.quote(self.cfg.orders_db)}?mode=rw', uri=True, timeout=5)
+        try:
+            orders.row_factory = sqlite3.Row
+            orders.execute('PRAGMA query_only=ON')
+            return orders.execute('SELECT created_at, status, fulfilment, qty, amount, ship_label, phone FROM orders WHERE code=?', (code,)).fetchone()
+        finally:
+            orders.close()
+
     def find_order(self, user_id, code, last4):
         code, last4 = re.sub(r'\s', '', code).upper(), re.sub(r'\D', '', last4)
         wrong = {'loi': 'Không có đơn nào khớp cả mã đơn và 4 số cuối điện thoại. Nhờ khách xem lại mã đơn trong email hoặc trang kết quả đặt hàng.'}
@@ -314,13 +328,7 @@ class App:
                                (user_id, code, since)).fetchone()
         if max(tried['a'], tried['b']) >= LOOKUPS_PER_DAY:
             return {'loi': 'Đã thử sai nhiều lần, hôm nay không tra được nữa. Chuyển nhân viên.'}
-        orders = sqlite3.connect(f'file:{urllib.parse.quote(self.cfg.orders_db)}?mode=rw', uri=True, timeout=5)
-        try:
-            orders.row_factory = sqlite3.Row
-            orders.execute('PRAGMA query_only=ON')
-            row = orders.execute('SELECT created_at, status, fulfilment, qty, amount, ship_label, phone FROM orders WHERE code=?', (code,)).fetchone()
-        finally:
-            orders.close()
+        row = self.order_row(code)
         if not row or not hmac.compare_digest(re.sub(r'\D', '', row['phone'])[-4:], last4):
             with self.db() as db:
                 db.execute('INSERT INTO lookups(at,user_id,code) VALUES(?,?,?)', (time.time(), user_id, code))
@@ -392,7 +400,7 @@ class App:
 
     def forget(self, user_id):
         with self.db() as db:
-            for table, column in (('messages', 'user_id'), ('lookups', 'user_id'), ('users', 'id')):
+            for table, column in (('messages', 'user_id'), ('callbacks', 'user_id'), ('lookups', 'user_id'), ('users', 'id')):
                 db.execute(f'DELETE FROM {table} WHERE {column}=?', (user_id,))
 
     # ------------------------------------------------------------ answering
@@ -412,6 +420,15 @@ class App:
     def answers(self):
         with self.db() as db:
             return [(r['question'], r['answer']) for r in db.execute('SELECT * FROM answers ORDER BY id')]
+
+    def cap_reached(self):
+        """The monthly limit covers Zalo and the website together. Tells the owner once a month."""
+        if self.spent()[0] < self.cap_usd:
+            return False
+        if self.get('cap_told') != self.month():
+            self.put(cap_told=self.month())
+            self.telegram(f'Bot tư vấn (Zalo và website) đã dùng hết hạn mức AI tháng này ({self.cap_usd:g} USD) và ngừng trả lời. Tăng hạn mức trong trang quản trị.')
+        return True
 
     def due(self):
         with self.db() as db:
@@ -480,11 +497,8 @@ class App:
             problem = 'Khách nhắn quá nhiều trong ngày'
         elif not self.ai:
             problem = 'Chưa có khóa AI'
-        elif self.spent()[0] >= self.cap_usd:
+        elif self.cap_reached():
             problem = 'Đã hết hạn mức chi phí AI của tháng'
-            if self.get('cap_told') != self.month():
-                self.put(cap_told=self.month())
-                self.telegram(f'Bot Zalo đã dùng hết hạn mức AI tháng này ({self.cap_usd:g} USD) và ngừng trả lời. Tăng hạn mức trong trang quản trị.')
         else:
             wanted = []
 
@@ -540,6 +554,7 @@ class App:
         old = time.time() - KEEP_DAYS * 86400
         with self.db() as db:
             db.execute('DELETE FROM messages WHERE at<?', (old,))
+            db.execute('DELETE FROM callbacks WHERE at<?', (old,))
             db.execute('DELETE FROM users WHERE last_at<? AND tester=0', (old,))
             db.execute('DELETE FROM lookups WHERE at<?', (time.time() - 2 * 86400,))
 
@@ -587,7 +602,7 @@ class App:
         return user == 'admin' and hmac.compare_digest(password.encode(), self.cfg.admin_password.encode())
 
     def health(self):
-        return {'ok': True, 'zalo': bool(self.get('access_token')) and not self.get('token_error'), 'ai': bool(self.ai), 'mode': self.mode}
+        return {'ok': True, 'zalo': bool(self.get('access_token')) and not self.get('token_error'), 'ai': bool(self.ai), 'mode': self.mode, 'web': self.web.on}
 
 
 def make_handler(app):
@@ -632,6 +647,8 @@ def make_handler(app):
                 return self.send(200, app.health())
             if path == PREFIX + '/webhook':
                 return self.send(200, {'ok': True})
+            if path == zalo_web.PREFIX + '/trang-thai':
+                return self.send(200, {'bat': app.web.on})
             if path == PREFIX + '/admin':
                 return self.denied() or self.send(200, zalo_admin.page(app, query), 'text/html; charset=utf-8')
             if path == PREFIX + '/admin/thu':
@@ -651,6 +668,14 @@ def make_handler(app):
                     log.exception('event failed')
                     return self.send(500, {'ok': False})
                 return self.send(200, {'ok': True})      # Zalo switches the webhook off after other answers
+            if path.startswith(zalo_web.PREFIX + '/'):
+                try:
+                    same_site = (self.headers.get('Origin') or '').rstrip('/') == app.cfg.public_base
+                    status, body = app.web.handle(path[len(zalo_web.PREFIX) + 1:], raw, self.headers.get('X-Real-IP') or '', same_site)
+                except Exception:
+                    log.exception('web chat failed')
+                    status, body = 500, {'loi': zalo_web.TROUBLE}
+                return self.send(status, body)
             if path.startswith(PREFIX + '/admin/'):
                 if self.denied():
                     return None

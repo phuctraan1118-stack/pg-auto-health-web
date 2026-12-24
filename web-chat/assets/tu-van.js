@@ -40,7 +40,7 @@
   button.setAttribute('aria-haspopup', 'dialog');
   const panel = el('section', {className: 'tv-p', hidden: true});
   panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Tư vấn PG Auto Health');
-  panel.innerHTML = `<header class="tv-h"><img src="/assets/img/pg-auto-health-app-v5.png" alt="" width="42" height="42"><div><strong>PG Auto Health</strong><small>Trợ lý AI tư vấn, đặt hàng</small></div>
+  panel.innerHTML = `<header class="tv-h"><img src="/assets/img/pg-auto-health-app-v5.png" alt="" width="42" height="42"><div><strong>PG Auto Health</strong><small>Trợ lý AI tư vấn</small></div>
     <a class="tv-x" href="tel:+84965000068" aria-label="Gọi ${TEL}">${svg('phone')}</a><button class="tv-x" type="button" data-new aria-label="Bắt đầu lại hội thoại">${svg('fresh')}</button><button class="tv-x" type="button" data-close aria-label="Đóng khung chat">${svg('close')}</button></header>
     <a class="tv-z" href="https://zalo.me/0845646648" target="_blank" rel="noopener">${ZALO}<span><b>Gặp nhân viên tư vấn qua Zalo</b><small>0845 646 648</small></span></a>
     <div class="tv-l" role="log" aria-live="polite" tabindex="-1"></div>

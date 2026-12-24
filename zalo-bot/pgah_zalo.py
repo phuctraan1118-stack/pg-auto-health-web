@@ -54,7 +54,7 @@ ZALO_LIMIT = 1900               # Zalo accepts 2,000 characters
 
 INTRO = 'Em là trợ lý tự động của PG Auto Health. Câu nào em chưa trả lời được, nhân viên shop sẽ vào trả lời ngay tại đây.'
 SORRY = ('Em đã nhận được tin và báo nhân viên shop. Shop sẽ trả lời anh/chị tại đây trong giờ làm việc '
-         '(8:00–17:30, thứ Hai đến thứ Bảy). Cần gấp, anh/chị gọi 0845 646 648 giúp em.')
+         '(8:00–17:30, thứ Hai đến thứ Bảy). Cần gấp, anh/chị gọi 0965 000 068 giúp em.')
 ONLY_TEXT = 'Em chưa xem được loại tin này nên đã báo nhân viên shop. Anh/chị gõ giúp em câu hỏi bằng chữ thì em trả lời được ngay ạ.'
 
 PHONE = re.compile(r'(?<![A-Za-z0-9])(?:\+?84|0)(?:[\s.\-]?\d){8}[\s.\-]?\d(?!\d)')

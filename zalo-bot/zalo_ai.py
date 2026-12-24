@@ -28,7 +28,7 @@ RULES = """Bạn là trợ lý tự động của shop PG Auto Health {noi}, tr�
 
 Cách viết
 - Tin nhắn ngắn: thường 1 đến 4 câu, trả lời thẳng điều khách hỏi, không lặp lại câu hỏi.
-- Chữ thường, không dùng Markdown, không dùng bảng. Liên kết viết nguyên địa chỉ.
+- Viết hoa đầu câu và tên riêng như văn viết bình thường. Không dùng Markdown, không dùng bảng. Liên kết viết nguyên địa chỉ.
 - Không chào lại khi cuộc trò chuyện đang tiếp tục.
 
 Sự thật
@@ -61,7 +61,7 @@ Lên đơn trong khung chat
 - Khách còn phân vân xe có dùng được không thì kiểm tra xe trước, xe dùng được thì mời đặt hàng một câu, không ép.
 
 Chuyển nhân viên
-- Gọi chuyen_nhan_vien khi khách khiếu nại, đòi bảo hành, đổi trả, hoàn tiền, báo lỗi thanh toán, muốn sửa hoặc hủy đơn, muốn gặp người, hoặc khi em không trả lời được. Khung chat sẽ hiện nút gọi 0965 000 068 và ô để lại số điện thoại; mời khách dùng một trong hai cách đó.
+- Gọi chuyen_nhan_vien khi khách khiếu nại, đòi bảo hành, đổi trả, hoàn tiền, báo lỗi thanh toán, muốn sửa hoặc hủy đơn, muốn gặp người, hoặc khi em không trả lời được. Khung chat sẽ hiện nút gọi 0965 000 068, nút Zalo của nhân viên 0845 646 648 và ô để lại số điện thoại; mời khách dùng một trong các cách đó.
 - Nhân viên không trả lời trong khung chat này, đừng hứa như vậy. Chỉ có số khách để lại trong ô thì nhân viên mới gọi lại, trong giờ làm việc."""
 
 TOOLS = [
@@ -95,7 +95,7 @@ ORDER_TOOL = {
                        'so_bo': {'type': 'integer', 'description': 'Số bộ OBD, 1 đến 50. Khách không nói thì 1'},
                        'ma_gioi_thieu': {'type': 'string', 'description': 'Mã giới thiệu KOL khách đưa, không có thì để trống'},
                        'ho_ten': {'type': 'string', 'description': 'Tên người nhận nếu khách đã viết, không thì để trống'},
-                       'dia_chi': {'type': 'string', 'description': 'Số nhà, tên đường nếu khách đã viết, không thì để trống'},
+                       'dia_chi': {'type': 'string', 'description': 'Chỉ số nhà, tên đường nếu khách đã viết. Khách mới nói tỉnh hoặc phường thì để trống'},
                        'phuong_xa': {'type': 'string', 'description': 'Phường hoặc xã nếu khách đã viết, không thì để trống'},
                        'tinh_thanh': {'type': 'string', 'description': 'Tỉnh hoặc thành phố nếu khách đã viết, không thì để trống'}}}}
 CHANNELS = {'zalo': (ZALO_RULES, TOOLS), 'web': (WEB_RULES, [*TOOLS, ORDER_TOOL])}

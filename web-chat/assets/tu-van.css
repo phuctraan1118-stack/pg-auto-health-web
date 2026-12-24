@@ -16,7 +16,7 @@
 @keyframes tv-ring { 0% { transform: scale(1); opacity: .8; } 60%, 100% { transform: scale(1.55); opacity: 0; } }
 
 /* lời chào nhỏ, chỉ máy tính, một lần mỗi lượt ghé */
-.tv-hi { position: fixed; right: 98px; bottom: 28px; z-index: 19; display: flex; align-items: flex-start; max-width: 300px; border-radius: 18px 18px 4px 18px; background: #fff; color: #0b1624; box-shadow: 0 20px 50px -14px rgb(0 0 0 / .8); animation: tv-pop .45s var(--ease) backwards; }
+.tv-hi { position: fixed; right: 98px; bottom: 28px; z-index: 21; display: flex; align-items: flex-start; max-width: 300px; border-radius: 18px 18px 4px 18px; background: #fff; color: #0b1624; box-shadow: 0 20px 50px -14px rgb(0 0 0 / .8); animation: tv-pop .45s var(--ease) backwards; }
 .tv-hi button { border: 0; background: none; color: inherit; font: 400 15px/21px var(--font); text-align: left; cursor: pointer; }
 .tv-hi button:first-child { padding: 14px 0 14px 18px; } .tv-hi b { display: block; font-weight: 600; }
 .tv-hi button:last-child { flex: none; display: grid; place-items: center; width: 44px; height: 44px; color: #55636f; }
@@ -30,6 +30,11 @@
 .tv-h small { display: flex; align-items: center; gap: 7px; font-size: 13px; line-height: 18px; color: #b3c2cf; } .tv-h small::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--teal); }
 .tv-x { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; color: #c3d0db; cursor: pointer; } .tv-x:hover { background: rgb(255 255 255 / .08); color: #fff; }
 .tv-x + .tv-x { margin-left: -12px; } .tv-p svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; } .tv-x svg { width: 21px; height: 21px; }
+
+/* lối sang nhân viên qua Zalo, luôn hiện dưới đầu khung */
+.tv-z { flex: none; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 7px 18px; background: #0b2a5c; border-bottom: 1px solid rgb(255 255 255 / .09); color: #fff; text-decoration: none; } .tv-z:hover { background: #0e3778; } .tv-z:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.tv-z b { display: block; font-size: 14px; line-height: 19px; font-weight: 600; } .tv-z small { display: block; font-size: 13px; line-height: 17px; color: #c3dbff; }
+.tv-p .tv-zl { flex: none; width: 36px; height: 36px; padding: 4px; border-radius: 10px; background: #0068ff; fill: #fff; stroke: none; } .tv-go.zalo { background: #0068ff; color: #fff; } .tv-go.zalo:hover { background: #1f7bff; } .tv-go .tv-zl { width: 30px; height: 30px; padding: 0; }
 
 .tv-l { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 16px 8px; display: flex; flex-direction: column; gap: 10px; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .2) transparent; }
 .tv-l > * { flex: none; animation: tv-msg .3s var(--ease); } @keyframes tv-msg { from { opacity: 0; transform: translateY(8px); } }
@@ -70,5 +75,6 @@
 /* giống lien-he.css: trang rộng hơn màn điện thoại thì khung chat lệch ra ngoài */
 .hero, .cta { overflow-x: clip; }
 @media (max-width: 480px) { .buy-obd .btn, .buy__info > p > .btn { max-width: 100%; height: auto; min-height: 52px; padding: 12px 20px; white-space: normal; line-height: 1.3; text-align: center; } }
+@media (max-width: 360px) { .tv-h { gap: 9px; padding-left: 12px; } .tv-h strong { font-size: 14px; } .tv-h strong, .tv-h small { white-space: nowrap; } .tv-h small { font-size: 12px; } .tv-h .tv-x { width: 40px; } }
 @media print { .tv-b, .tv-p, .tv-hi { display: none; } }
 @media (prefers-reduced-motion: reduce) { .tv-b, .tv-b::after, .tv-p, .tv-p *, .tv-hi { animation: none !important; transition: none !important; } .tv-b::after { display: none; } }

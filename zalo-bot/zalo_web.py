@@ -152,7 +152,7 @@ class WebChat:
 
         def to_person(reason, summary):
             wanted.append(f'{zalo_ai.REASONS.get(reason, "Khác")}: {app.mask(summary)}'[:300])
-            return {'ket_qua': 'Khung chat đã hiện nút gọi và ô để lại số điện thoại'}
+            return {'ket_qua': 'Khung chat đã hiện nút gọi, nút Zalo của nhân viên và ô để lại số điện thoại'}
         try:
             if app.cap_reached():
                 raise zalo_ai.AiError('Đã hết hạn mức AI của tháng')

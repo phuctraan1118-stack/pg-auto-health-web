@@ -13,7 +13,7 @@ grep -q 'location /api/shop/' "$VHOST" || { echo "Cấu hình nginx khác với 
 ! ss -ltnH 'sport = :8791' | grep -q . || { echo "Cổng 8791 đang có chương trình khác dùng, dừng lại"; exit 1; }
 (cd "$HERE" && sha256sum -c --quiet SHA256SUMS) || { echo "Gói bị lỗi"; exit 1; }
 /usr/bin/python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || { echo "Cần Python 3.10 trở lên, dừng lại"; exit 1; }
-/usr/bin/python3 -c 'import ensurepip, venv' 2>/dev/null || { echo "Cài thêm gói python3-venv của hệ điều hành..."; apt-get install -y -q python3-venv; }
+/usr/bin/python3 -c 'import venv' 2>/dev/null || { echo "Cài thêm gói python3-venv của hệ điều hành..."; apt-get install -y -q python3-venv; }
 
 nginx_changed=0
 rollback() {
@@ -25,12 +25,11 @@ rollback() {
 }
 trap rollback ERR INT TERM
 
-echo "1/4 Cài chương trình và thư viện"
+echo "1/4 Cài chương trình"
 install -d -m 755 -o root -g root "$APP"
 install -m 644 -o root -g root "$HERE"/app/* "$APP/"
 chmod 700 "$APP/nhap-zalo.py"
-/usr/bin/python3 -m venv "$APP/venv"
-"$APP/venv/bin/pip" install -q --disable-pip-version-check --no-cache-dir --only-binary :all: --require-hashes -r "$APP/requirements.txt"
+/usr/bin/python3 -m venv --without-pip "$APP/venv"
 chmod -R go+rX,go-w "$APP/venv"
 
 echo "2/4 Chạy thử với Zalo giả lập"
@@ -43,7 +42,7 @@ echo "3/4 Bật dịch vụ"
 install -m 640 -o root -g pgah-shop /dev/null "$ENVF"
 grep -E '^(ADMIN_PASSWORD|TELEGRAM_ENDPOINT|TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID)=.' "$SHOP_ENV" >"$ENVF"
 grep -q '^ADMIN_PASSWORD=' "$ENVF"
-printf 'AI_EFFORT=medium\nANTHROPIC_API_KEY=\nZALO_APP_ID=\nZALO_APP_SECRET=\nZALO_OA_SECRET=\n' >>"$ENVF"
+printf 'AI_EFFORT=medium\nGOOGLE_API_KEYS=\nZALO_APP_ID=\nZALO_APP_SECRET=\nZALO_OA_SECRET=\n' >>"$ENVF"
 install -m 644 -o root -g root "$HERE/pgah-zalo.service" "$UNIT"
 systemctl daemon-reload
 systemctl enable -q --now pgah-zalo

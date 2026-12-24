@@ -41,7 +41,8 @@ def status(app):
     rows = [('Gửi tin qua OA', not error and bool(app.get('access_token')), error or 'Đã nối', 'Chưa nối, chạy nhap-zalo.py trên máy chủ'),
             ('Nhận tin từ Zalo', event > 0 and bad <= event, f'Tin gần nhất {when(event)}' if event else '',
              'Sai chữ ký, kiểm tra OA Secret Key' if bad else 'Chưa nhận tin nào'),
-            ('Trợ lý AI', bool(app.ai), 'Đã có khóa', 'Chưa có khóa, chạy nhap-zalo.py trên máy chủ'),
+            *[(f'Khóa Google {name}', ok, 'Sẵn sàng', words[:1].upper() + words[1:]) for name, ok, words in app.gemini.status()],
+            *([] if app.ai else [('Khóa Google', False, '', 'Chưa có khóa, chạy nhap-zalo.py trên máy chủ')]),
             ('Báo Telegram', bool(c.tg_token and c.tg_chat), 'Đã nối', 'Chưa nối')]
     return '<dl>' + ''.join(f'<dt>{n}</dt><dd class="{"ok" if ok else "bad"}">{e(good if ok else (error if error and n.startswith("Gửi") else wrong))}</dd>'
                             for n, ok, good, wrong in rows) + '</dl>'
@@ -57,7 +58,7 @@ def controls(app):
             f'<section class="card"><h2>Chi phí AI tháng này</h2><p><b class="big">{usd:.2f} USD</b> cho {replies} câu trả lời</p>'
             + post('ai', 'Lưu', f'<label>Hạn mức mỗi tháng (USD)<input name="cap" inputmode="decimal" value="{app.cap_usd:g}"></label>'
                    f'<label>Mô hình<select name="model">{models}</select></label>', 'soft')
-            + '<small>Hết hạn mức thì bot ngừng dùng AI và báo Telegram. Đây là số bot tự tính, hóa đơn AI có thể lệch chút ít.</small></section>')
+            + '<small>Hết hạn mức thì bot ngừng dùng AI và báo Telegram. Bot tự tính theo giá trả phí của Google. Khóa ở gói miễn phí không mất tiền dù số này vẫn tăng.</small></section>')
 
 
 def chats(app, opened):

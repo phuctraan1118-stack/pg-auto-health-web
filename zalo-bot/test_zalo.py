@@ -1,4 +1,4 @@
-"""Run with the bot's venv: python test_zalo.py. Zalo, Telegram and the AI service are fakes; the real SDK is used."""
+"""Run with the bot's venv: python test_zalo.py. Zalo, Telegram and Gemini are fakes."""
 import contextlib
 import hashlib
 import http.client
@@ -15,11 +15,10 @@ import urllib.request
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import anthropic
-
 import pgah_zalo as z
 import zalo_ai
 import zalo_car
+import zalo_gemini
 
 U = '246845883529197922'
 
@@ -32,6 +31,7 @@ class Fake(BaseHTTPRequestHandler):
     def reset(cls):
         cls.sent, cls.tg, cls.ai_requests, cls.ai_script, cls.refreshes = [], [], [], [], []
         cls.token, cls.refresh, cls.zalo_error, cls.on_ai = 'A0', 'R0', None, None
+        cls.keys, cls.bad_keys = [], {}                 # keys used, and {key: (status, code, message)}
         cls.shop = 404                                  # no login page yet
 
     def do_GET(self):
@@ -69,14 +69,15 @@ class Fake(BaseHTTPRequestHandler):
             Fake.ai_requests.append(json.loads(raw))
             if Fake.on_ai:
                 Fake.on_ai()
-            step = Fake.ai_script.pop(0)
-            if isinstance(step, int):
-                status, out = step, {'type': 'error', 'error': {'type': 'x', 'message': 'bad'}}
+            key = self.headers['x-goog-api-key']
+            Fake.keys.append(key)
+            step = Fake.bad_keys.get(key) or Fake.ai_script.pop(0)
+            if isinstance(step[0], int):
+                status, out = step[0], step[1] if len(step) == 2 else {'error': {'code': step[1], 'message': step[2]}}
             else:
-                stop, content = step
-                out = {'id': 'msg', 'type': 'message', 'role': 'assistant', 'model': 'm', 'stop_reason': stop, 'stop_sequence': None,
-                       'content': content, 'usage': {'input_tokens': 1000, 'output_tokens': 100, 'cache_read_input_tokens': 0,
-                                                     'cache_creation_input_tokens': 0}}
+                out = {'id': '', 'status': step[0], 'steps': step[1],
+                       'usage': {'total_input_tokens': 1000, 'total_cached_tokens': 400, 'total_output_tokens': 60,
+                                 'total_thought_tokens': 40, 'total_tool_use_tokens': 0}}
         body = json.dumps(out).encode()
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')
@@ -85,12 +86,16 @@ class Fake(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+THOUGHT = {'type': 'thought', 'signature': 's'}
+BUSY = 503, 'service_unavailable', 'busy'
+
+
 def say(text):
-    return 'end_turn', [{'type': 'thinking', 'thinking': '', 'signature': 's'}, {'type': 'text', 'text': text}]
+    return 'completed', [THOUGHT, {'type': 'model_output', 'content': [{'type': 'text', 'text': text}]}]
 
 
 def call(name, **args):
-    return 'tool_use', [{'type': 'thinking', 'thinking': '', 'signature': 's'}, {'type': 'tool_use', 'id': 't1', 'name': name, 'input': args}]
+    return 'requires_action', [THOUGHT, {'type': 'function_call', 'id': 't1', 'name': name, 'arguments': args}]
 
 
 class Base(unittest.TestCase):
@@ -119,13 +124,14 @@ class Base(unittest.TestCase):
         cfg = z.Config()
         cfg.data_dir, cfg.orders_db = os.path.join(tmp.name, 'z'), orders
         cfg.app_id, cfg.app_secret, cfg.oa_secret, cfg.admin_password = '360', 'app-secret', 'oa-secret', 'mk'
-        cfg.api_base = cfg.oauth_base = cfg.tg_base = cfg.shop_base = self.url
+        cfg.api_base = cfg.oauth_base = cfg.tg_base = cfg.shop_base = cfg.ai_base = self.url
+        cfg.ai_keys = ['key-one-1111', 'key-two-2222']
         cfg.tg_token, cfg.tg_chat = 'T', '1'
         os.makedirs(cfg.data_dir)
         with open(os.path.join(cfg.data_dir, 'refresh-moi'), 'w') as f:
             f.write('R0\n')
         self.cfg, self.n = cfg, 0
-        self.app = z.App(cfg, anthropic.Anthropic(api_key='k', base_url=self.url, max_retries=0), quiet=0)
+        self.app = z.App(cfg, quiet=0)
         self.addCleanup(self.app.pool.shutdown)
         self.app.put(mode='on')
 
@@ -162,19 +168,18 @@ class Chat(Base):
         self.assertEqual(self.texts(), [z.INTRO + '\n\nGiá 349.000đ ạ.', 'Dạ có ạ.'])
         self.assertEqual(Fake.sent[0]['recipient'], {'user_id': U})
         req = Fake.ai_requests[1]
-        self.assertEqual([m['role'] for m in req['messages']], ['user', 'assistant', 'user', 'system'])
-        self.assertEqual((req['model'], req['fallbacks'], req['output_config']), ('claude-opus-5-6', 'default', {'effort': 'medium'}))
-        self.assertEqual(Fake.ai_requests[0]['system'], req['system'])       # same prefix, so it can be cached
+        self.assertEqual([m['type'] for m in req['input']], ['user_input', 'model_output', 'user_input'])
+        self.assertEqual((req['model'], req['store'], req['generation_config']['thinking_level']), ('gemini-helium', False, 'medium'))
+        first = Fake.ai_requests[0]['system_instruction']
+        self.assertEqual(first.split('Bây giờ là')[0], req['system_instruction'].split('Bây giờ là')[0])     # same start, so it can be cached
+        self.assertRegex(first, r'giờ làm việc của nhân viên\.$')
         usd, replies = self.app.spent()
-        self.assertAlmostEqual(usd, 2 * (1000 * 4 + 100 * 20) / 1e6)
+        self.assertAlmostEqual(usd, 2 * (600 * 1.5 + 400 * 0.075 + 100 * 7.5) / 1e6)
         self.assertEqual(replies, 2)
 
-    def test_haiku_has_no_fallback(self):
-        self.app.put(model='claude-haiku-5-5')
-        Fake.ai_script = [say('ok')]
-        self.customer('a')
-        self.work()
-        self.assertNotIn('fallbacks', Fake.ai_requests[0])
+    def test_old_model_setting_falls_back(self):
+        self.app.put(model='claude-opus-5-6')
+        self.assertEqual(self.app.model, 'gemini-helium')
 
     def test_several_messages_one_answer_and_resend_ignored(self):
         Fake.ai_script = [say('ok')]
@@ -185,7 +190,7 @@ class Chat(Base):
         self.work()
         self.work()
         self.assertEqual(len(Fake.sent), 1)
-        self.assertEqual(Fake.ai_requests[0]['messages'][0]['content'], 'một\nhai')
+        self.assertEqual(Fake.ai_requests[0]['input'][0]['content'][0]['text'], 'một\nhai')
 
     def test_waits_until_customer_stops_typing(self):
         self.app.quiet = 60
@@ -208,10 +213,11 @@ class Chat(Base):
         Fake.ai_script = [call('tra_don', ma_don='pg12345678', bon_so_cuoi='4567'), say('Đang giao ạ.')]
         self.customer('Đơn PG12345678 số 0901234567')
         self.work()
-        last = Fake.ai_requests[1]['messages']
-        self.assertEqual([m['role'] for m in last], ['user', 'system', 'assistant', 'user'])
-        self.assertEqual(last[2]['content'][0]['signature'], 's')             # thinking goes back unchanged
-        result = json.loads(last[3]['content'][0]['content'])
+        last = Fake.ai_requests[1]['input']
+        self.assertEqual([m['type'] for m in last], ['user_input', 'thought', 'function_call', 'function_result'])
+        self.assertEqual((last[1], last[3]['call_id']), (THOUGHT, 't1'))      # thinking goes back unchanged
+        self.assertEqual(len(set(Fake.keys)), 1)                              # one reply stays on one key
+        result = json.loads(last[3]['result'][0]['text'])
         self.assertEqual((result['thanh_toan'], result['giao_hang'], result['ma_van_don_GHTK']), ('Đã thanh toán', 'Đang giao', 'S1.A2'))
         self.assertNotRegex(json.dumps(result, ensure_ascii=False), 'Tên Khách|Địa chỉ|0901')
 
@@ -280,7 +286,7 @@ class Chat(Base):
         self.customer('', name='user_send_image')
         self.work()
         self.assertEqual(self.texts(), [z.ONLY_TEXT])
-        Fake.ai_script = [500]
+        Fake.ai_script = [(400, 'invalid_request', 'bad')]
         self.customer('hỏi')
         self.work()
         self.assertEqual(self.texts()[1:], [z.SORRY])
@@ -291,7 +297,7 @@ class Chat(Base):
         self.assertIn('hạn mức AI', Fake.tg[-1])
 
     def test_refusal_goes_to_person(self):
-        Fake.ai_script = [('refusal', [])]
+        Fake.ai_script = [('failed', [])]
         self.customer('hỏi')
         self.work()
         self.assertEqual(self.texts(), [z.SORRY])
@@ -300,6 +306,80 @@ class Chat(Base):
         self.customer('alo')
         self.customer('', name='user_withdraw', user_id=U)
         self.assertIsNone(self.user())
+
+
+class Keys(Base):
+    ONE, TWO = 'key-one-1111', 'key-two-2222'
+
+    def ask(self, text='hỏi'):
+        self.customer(text)
+        self.work()
+
+    def test_keys_take_turns(self):
+        Fake.ai_script = [say('ok')] * 4
+        for _ in range(4):
+            self.ask()
+        self.assertEqual(Fake.keys, [self.ONE, self.TWO] * 2)
+
+    def test_key_out_of_quota_rests(self):
+        Fake.bad_keys = {self.ONE: (429, 'quota_exceeded', 'daily')}
+        Fake.ai_script = [say('ok')] * 3
+        for _ in range(3):
+            self.ask()
+        self.assertEqual(Fake.keys, [self.ONE] + [self.TWO] * 3)
+        self.assertEqual(len(Fake.sent), 3)
+        self.assertEqual(Fake.tg, [])
+        page = z.zalo_admin.page(self.app, {})
+        self.assertIn('Khóa Google …1111</dt><dd class="bad">Đã hết lượt trong ngày', page)
+        self.assertIn('Khóa Google …2222</dt><dd class="ok">Sẵn sàng', page)
+        self.assertNotIn(self.ONE, page)
+
+    def test_refused_key_told_once_without_the_key(self):
+        for error in ((401, 'authentication', 'no'), (403, 'permission_denied', 'no'), (400, [{'error': {'code': 400, 'message': 'API key not valid. Please pass a valid API key.', 'status': 'INVALID_ARGUMENT'}}])):
+            Fake.keys, Fake.tg = [], []
+            gemini = zalo_gemini.Gemini([self.ONE, self.TWO], self.url, self.app.telegram)
+            self.app.ai.client = gemini
+            Fake.bad_keys, Fake.ai_script = {self.ONE: error}, [say('ok')] * 2
+            self.ask()
+            gemini.keys[0].rest_until = 0                # an hour later it is still refused
+            self.ask()
+            self.assertEqual(len(Fake.tg), 1)
+            self.assertIn('…1111', Fake.tg[0])
+            self.assertNotIn(self.ONE, Fake.tg[0])
+
+    def test_all_keys_down_goes_to_person(self):
+        Fake.bad_keys = {k: (429, 'quota_exceeded', 'daily') for k in (self.ONE, self.TWO)}
+        self.ask()
+        self.assertEqual(Fake.keys, [self.ONE, self.TWO])
+        self.assertIn('Không còn khóa Google nào dùng được', Fake.tg[0])
+        self.assertIn(z.SORRY, self.texts()[0])
+
+    def test_short_limits_are_waited_out(self):
+        zalo_gemini.RATE_REST, zalo_gemini.BUSY_REST, old = 0.05, 0.05, (zalo_gemini.RATE_REST, zalo_gemini.BUSY_REST)
+        self.addCleanup(lambda: vars(zalo_gemini).update(RATE_REST=old[0], BUSY_REST=old[1]))
+        Fake.ai_script = [(429, 'rate_limit_exceeded', 'slow'), BUSY, say('ok')]
+        self.ask()
+        self.assertEqual((len(Fake.keys), len(Fake.sent)), (3, 1))
+
+    def test_key_fails_in_the_middle(self):
+        Fake.ai_script = [call('chuyen_nhan_vien', ly_do='khac', tom_tat='x'), (429, 'quota_exceeded', 'daily'),
+                          call('chuyen_nhan_vien', ly_do='khac', tom_tat='x'), say('Dạ')]
+        self.ask()
+        self.assertEqual(Fake.keys, [self.ONE] * 2 + [self.TWO] * 2)
+        self.assertEqual([len(r['input']) for r in Fake.ai_requests], [1, 4, 1, 4])
+        self.assertEqual((len(Fake.tg), len(Fake.sent)), (1, 1))
+
+    def test_daily_quota_in_the_older_error_shape(self):
+        detail = {'violations': [{'quotaId': 'GenerateRequestsPerDayPerProjectPerModel-FreeTier'}]}
+        Fake.ai_script = [(429, [{'error': {'code': 429, 'message': 'You exceeded your current quota', 'details': [detail]}}]), say('ok')]
+        self.ask()
+        self.assertIn('hết lượt trong ngày', self.app.gemini.status()[0][2])
+
+    def test_no_keys(self):
+        self.cfg.ai_keys = []
+        app = z.App(self.cfg, quiet=0)
+        self.assertFalse(app.health()['ai'])
+        self.assertIn('Chưa có khóa', z.zalo_admin.page(app, {}))
 
 
 class Zalo(Base):
@@ -431,7 +511,7 @@ class Web(Base):
         self.assertTrue(result['xong'])
         first = result['cau'][0]['kq']
         self.assertEqual([first[m]['sai'] for m in zalo_ai.MODELS], [[], []])
-        self.assertIn('chưa dùng công cụ tra_don', next(c for c in result['cau'] if c.get('cong_cu') == 'tra_don')['kq']['claude-opus-5-6']['sai'][0])
+        self.assertIn('chưa dùng công cụ tra_don', next(c for c in result['cau'] if c.get('cong_cu') == 'tra_don')['kq']['gemini-helium']['sai'][0])
         self.assertIn('Đã chạy xong', self.req('/admin/thu', Authorization='Basic YWRtaW46bWs=')[1])
 
     def test_shop_answers_reach_the_ai(self):
@@ -439,7 +519,7 @@ class Web(Base):
         Fake.ai_script = [say('ok')]
         self.customer('sỉ?')
         self.work()
-        self.assertIn('Khách hỏi: Có bán sỉ không?\nTrả lời: Có, từ 50 bộ.', Fake.ai_requests[0]['system'][0]['text'])
+        self.assertIn('Khách hỏi: Có bán sỉ không?\nTrả lời: Có, từ 50 bộ.', Fake.ai_requests[0]['system_instruction'])
 
 
 class Rules(unittest.TestCase):

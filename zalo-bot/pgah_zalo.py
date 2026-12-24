@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Zalo OA assistant for the PG Auto Health shop. Separate from the shop service: if this stops, orders still work.
 
-Behind nginx at /api/zalo/ (proxy_pass http://127.0.0.1:8791; keeps the prefix). Needs Python 3.10+ and the
-anthropic package (own venv). Secrets come from /etc/pgah-zalo.env only; the OA token pair lives in the bot's database,
-because Zalo replaces the refresh token on every use.
+Behind nginx at /api/zalo/ (proxy_pass http://127.0.0.1:8791; keeps the prefix). Python 3.10+, standard
+library only. Secrets come from /etc/pgah-zalo.env only; the OA token pair lives in the bot's database, because
+Zalo replaces the refresh token on every use.
 
   GET  /api/zalo/health          liveness, no secrets
   POST /api/zalo/webhook         Zalo events (X-ZEvent-Signature)
@@ -29,11 +29,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import anthropic
-
 import zalo_admin
-import zalo_trial
 import zalo_ai
+import zalo_gemini
+import zalo_trial
 
 VN = timezone(timedelta(hours=7))
 PREFIX = '/api/zalo'
@@ -128,8 +127,9 @@ class Config:
         self.oa_secret = env('ZALO_OA_SECRET')
         self.api_base = env('ZALO_API_BASE', 'https://openapi.zalo.me').rstrip('/')
         self.oauth_base = env('ZALO_OAUTH_BASE', 'https://oauth.zaloapp.com').rstrip('/')
-        self.ai_key = env('ANTHROPIC_API_KEY')
-        self.ai_effort = env('AI_EFFORT', 'medium')
+        self.ai_keys = [k for k in env('GOOGLE_API_KEYS').split(',') if k.strip()]
+        self.ai_base = env('GEMINI_BASE') or zalo_gemini.BASE
+        self.ai_effort = env('AI_EFFORT') or 'medium'
         self.tg_base = env('TELEGRAM_ENDPOINT') or 'https://api.telegram.org'
         self.tg_token = env('TELEGRAM_BOT_TOKEN')
         self.tg_chat = env('TELEGRAM_CHAT_ID')
@@ -157,15 +157,14 @@ def http_json(url, data, headers, timeout=15):
 
 
 class App:
-    def __init__(self, cfg, client=None, quiet=QUIET_SECONDS):
+    def __init__(self, cfg, quiet=QUIET_SECONDS):
         self.cfg, self.quiet = cfg, quiet
         os.makedirs(cfg.data_dir, exist_ok=True)
         self.db_path = os.path.join(cfg.data_dir, 'zalo.db')
         with self.db() as db:
             db.executescript(SCHEMA)
-        if client is None and cfg.ai_key:
-            client = anthropic.Anthropic(api_key=cfg.ai_key, timeout=60.0, max_retries=2)
-        self.ai = zalo_ai.Assistant(client, cfg.ai_effort) if client else None
+        self.gemini = zalo_gemini.Gemini(cfg.ai_keys, cfg.ai_base, self.telegram)
+        self.ai = zalo_ai.Assistant(self.gemini, cfg.ai_effort) if self.gemini.keys else None
         self.token_lock = threading.Lock()
         self.busy, self.busy_lock = set(), threading.Lock()
         self.wake = threading.Event()
@@ -667,7 +666,6 @@ def make_handler(app):
 
 def main():
     logging.basicConfig(level=logging.INFO, format='%(levelname)s %(name)s %(message)s')
-    logging.getLogger('httpx2').setLevel(logging.WARNING)
     app = App(Config())
     app.start()
     log.info('pgah-zalo on 127.0.0.1:%s %s', app.cfg.port, app.health())

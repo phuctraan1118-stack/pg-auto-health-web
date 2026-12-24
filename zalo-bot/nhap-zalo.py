@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Nhập khóa AI và khóa Zalo OA cho bot. Khóa không hiện trên màn hình, chỉ lưu trong /etc/pgah-zalo.env (và token trong /var/lib/pgah-zalo)."""
+"""Nhập các khóa Google (Gemini) và khóa Zalo OA cho bot. Khóa không hiện trên màn hình, chỉ lưu trong /etc/pgah-zalo.env (và token trong /var/lib/pgah-zalo)."""
 import getpass
 import json
 import os
@@ -35,17 +35,39 @@ def ask(label, pattern, kept):
 
 
 def ai_key_works(key):
-    req = urllib.request.Request('https://api.anthropic.com/v1/models', headers={'x-api-key': key, 'anthropic-version': '2023-06-01'})
+    req = urllib.request.Request('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', headers={'x-goog-api-key': key})
     try:
         with urllib.request.urlopen(req, timeout=20):
             return True
     except urllib.error.HTTPError as exc:
-        if exc.code in (401, 403):
+        if exc.code in (400, 401, 403):
             return False
-        print(f'  Dịch vụ AI trả về lỗi {exc.code}, chưa kiểm tra được khóa. Vẫn lưu.')
+        print(f'  Google trả về lỗi {exc.code}, chưa kiểm tra được khóa này. Vẫn lưu.')
     except OSError:
-        print('  Không gọi được dịch vụ AI, chưa kiểm tra được khóa. Vẫn lưu.')
+        print('  Không gọi được Google, chưa kiểm tra được khóa này. Vẫn lưu.')
     return True
+
+
+def ask_google_keys(old):
+    """All keys to use: the ones already saved, unless the owner starts over, plus the new ones."""
+    keys = list(old)
+    if keys:
+        print(f'Đang có {len(keys)} khóa Google: ' + ', '.join('…' + k[-4:] for k in keys))
+        if input('Bấm Enter để giữ và thêm khóa, gõ "xoa" để bỏ hết và nhập lại: ').strip().lower() in ('xoa', 'xóa'):
+            keys = []
+    while True:
+        key = getpass.getpass(f'Khóa Google thứ {len(keys) + 1} (Enter khi đã nhập hết): ').strip()
+        if not key:
+            return keys or list(old)
+        if not re.fullmatch(r'[\w.-]{20,300}', key):
+            print('  Không đúng dạng. Mỗi lần chỉ dán một khóa.')
+        elif key in keys:
+            print('  Khóa này đã có rồi.')
+        elif not ai_key_works(key):
+            print('  Google không nhận khóa này, bỏ qua. Khóa mới tạo có thể cần chờ một phút rồi dán lại.')
+        else:
+            keys.append(key)
+            print(f'  Đã nhận khóa …{key[-4:]}')
 
 
 def save_token(token):
@@ -66,11 +88,10 @@ def main():
     env, shop = read_env(ENVF), read_env(SHOP_ENV)
     env.update({k: shop[k] for k in FROM_SHOP if shop.get(k)})     # follow password or Telegram changes in the shop
     print('Dán từng khóa rồi bấm Enter. Màn hình sẽ không hiện gì khi dán.\n')
-    key = ask('Khóa AI (bắt đầu bằng sk-ant-)', r'sk-ant-[\w-]{20,200}', env.get('ANTHROPIC_API_KEY'))
-    if key and not ai_key_works(key):
-        sys.exit('Dịch vụ AI không nhận khóa này, chưa lưu gì. Kiểm tra lại rồi chạy lại lệnh.')
-    if key:
-        env['ANTHROPIC_API_KEY'] = key
+    print('Google tính hạn mức theo project. Muốn thêm lượt thì mỗi khóa phải thuộc một project khác nhau.')
+    keys = ask_google_keys([k for k in env.get('GOOGLE_API_KEYS', '').split(',') if k])
+    env['GOOGLE_API_KEYS'] = ','.join(keys)
+    env.pop('ANTHROPIC_API_KEY', None)                             # the bot no longer uses it
     print('\nPhần Zalo: chưa có OA thì bấm Enter 4 lần để bỏ qua.')
     for name, label, pattern in ZALO:
         env[name] = ask(label, pattern, env.get(name)) or env.get(name, '')
@@ -89,7 +110,7 @@ def main():
         time.sleep(0.5)
     if not state.get('ok'):
         sys.exit('Bot chưa chạy lại, xem: journalctl -u pgah-zalo -n 20')
-    print('\nKhóa AI:', 'đã có' if state.get('ai') else 'chưa có')
+    print('\nKhóa Google:', f'{len(keys)} khóa' if state.get('ai') else 'chưa có')
     print('Zalo OA:', 'đã nối' if state.get('zalo') else 'chưa nối (xem lý do trong trang quản trị)' if env['ZALO_APP_ID'] else 'chưa nhập')
     print('Trang quản trị: https://pgautohealth.com/api/zalo/admin')
 

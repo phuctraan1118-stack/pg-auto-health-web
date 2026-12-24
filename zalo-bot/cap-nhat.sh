@@ -6,7 +6,6 @@ APP=/opt/pgah-zalo; BK="$APP/ban-cu/$(date +%Y%m%d-%H%M%S)"
 [ "$(id -u)" = 0 ] || { echo "Cần chạy bằng sudo"; exit 1; }
 [ -f "$APP/pgah_zalo.py" ] || { echo "Bot chưa được cài, dừng lại"; exit 1; }
 (cd "$HERE" && sha256sum -c --quiet SHA256SUMS) || { echo "Gói bị lỗi"; exit 1; }
-cmp -s "$HERE/app/requirements.txt" "$APP/requirements.txt" || { echo "Thư viện đã đổi, cần gói cài khác, dừng lại"; exit 1; }
 
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 cp "$HERE"/app/* "$HERE/test_zalo.py" "$T/"; chown -R pgah-shop "$T"

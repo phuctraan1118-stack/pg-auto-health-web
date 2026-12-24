@@ -3,21 +3,23 @@ import json
 import logging
 import os
 import re
+import time
 from datetime import datetime
 
-import anthropic
-
 import zalo_car
+from zalo_gemini import AiError, KeyFailed
 
 log = logging.getLogger('pgah-zalo.ai')
 HERE = os.path.dirname(os.path.abspath(__file__))
-# USD per million tokens: input, output, cache read, cache write (5 minutes)
+# USD per million tokens on the paid tier: input, output (thinking included), cached input
 MODELS = {
-    'claude-opus-5-6': ('Claude Opus 5.6', (4.0, 20.0, 0.20, 5.0)),
-    'claude-haiku-5-5': ('Claude Haiku 5.5', (0.10, 0.50, 0.01, 0.125)),
+    'gemini-helium': ('Gemini Helium', (1.50, 7.50, 0.075)),
+    'gemini-3.5-flash-lite': ('Gemini 3.5 Flash-Lite', (0.30, 2.50, 0.03)),
 }
-DEFAULT_MODEL = 'claude-opus-5-6'
+DEFAULT_MODEL = 'gemini-helium'
 MAX_ROUNDS = 5
+MAX_KEY_CHANGES = 6
+MAX_WAIT = 75                   # seconds one reply may wait for a key
 REASONS = {'khieu_nai': 'Khiếu nại', 'doi_tra_bao_hanh': 'Đổi trả, bảo hành', 'thanh_toan': 'Thanh toán, hoàn tiền',
            'xe_chua_ro': 'Xe chưa rõ', 'ky_thuat': 'Kỹ thuật', 'gap_nguoi': 'Muốn gặp người', 'khac': 'Khác'}
 LINK_HOSTS = ('pgautohealth.com', 'apps.apple.com', 'play.google.com', 'zalo.me')
@@ -47,31 +49,27 @@ Chuyển nhân viên
 - Không nói đã chuyển nhân viên khi chưa gọi công cụ. Đã chuyển rồi mà khách hỏi câu khác thì vẫn trả lời."""
 
 TOOLS = [
-    {'name': 'kiem_tra_xe', 'strict': True,
+    {'type': 'function', 'name': 'kiem_tra_xe',
      'description': 'Kiểm tra xe có dùng được bộ OBD không, theo đúng quy tắc của trang kiểm tra xe. Gọi khi đã biết hãng, mẫu và năm.',
-     'input_schema': {'type': 'object', 'additionalProperties': False,
-                      'required': ['hang', 'mau', 'nam', 'nhien_lieu', 'loai_xe', 'da_thay_cong_16_chan'],
-                      'properties': {
-                          'hang': {'type': 'string', 'description': 'Hãng xe, ví dụ Toyota'},
-                          'mau': {'type': 'string', 'description': 'Mẫu xe, ví dụ Vios'},
-                          'nam': {'type': 'integer', 'description': 'Năm sản xuất'},
-                          'nhien_lieu': {'type': 'string', 'enum': ['xang_dau', 'hybrid', 'dien', 'khong_ro']},
-                          'loai_xe': {'type': 'string', 'enum': [*zalo_car.TYPES, 'khong_ro']},
-                          'da_thay_cong_16_chan': {'type': 'boolean', 'description': 'true chỉ khi khách nói đã thấy cổng 16 chân trên xe'}}}},
-    {'name': 'tra_don', 'strict': True,
+     'parameters': {'type': 'object',
+                    'required': ['hang', 'mau', 'nam', 'nhien_lieu', 'loai_xe', 'da_thay_cong_16_chan'],
+                    'properties': {
+                        'hang': {'type': 'string', 'description': 'Hãng xe, ví dụ Toyota'},
+                        'mau': {'type': 'string', 'description': 'Mẫu xe, ví dụ Vios'},
+                        'nam': {'type': 'integer', 'description': 'Năm sản xuất'},
+                        'nhien_lieu': {'type': 'string', 'enum': ['xang_dau', 'hybrid', 'dien', 'khong_ro']},
+                        'loai_xe': {'type': 'string', 'enum': [*zalo_car.TYPES, 'khong_ro']},
+                        'da_thay_cong_16_chan': {'type': 'boolean', 'description': 'true chỉ khi khách nói đã thấy cổng 16 chân trên xe'}}}},
+    {'type': 'function', 'name': 'tra_don',
      'description': 'Xem trạng thái một đơn hàng. Cần cả mã đơn và 4 số cuối điện thoại đặt hàng do chính khách đưa.',
-     'input_schema': {'type': 'object', 'additionalProperties': False, 'required': ['ma_don', 'bon_so_cuoi'],
-                      'properties': {'ma_don': {'type': 'string'}, 'bon_so_cuoi': {'type': 'string'}}}},
-    {'name': 'chuyen_nhan_vien', 'strict': True,
+     'parameters': {'type': 'object', 'required': ['ma_don', 'bon_so_cuoi'],
+                    'properties': {'ma_don': {'type': 'string'}, 'bon_so_cuoi': {'type': 'string'}}}},
+    {'type': 'function', 'name': 'chuyen_nhan_vien',
      'description': 'Báo nhân viên shop vào trả lời khách này.',
-     'input_schema': {'type': 'object', 'additionalProperties': False, 'required': ['ly_do', 'tom_tat'],
-                      'properties': {'ly_do': {'type': 'string', 'enum': list(REASONS)},
-                                     'tom_tat': {'type': 'string', 'description': 'Một câu tóm tắt cho nhân viên, không có tên, số điện thoại, địa chỉ'}}}},
+     'parameters': {'type': 'object', 'required': ['ly_do', 'tom_tat'],
+                    'properties': {'ly_do': {'type': 'string', 'enum': list(REASONS)},
+                                   'tom_tat': {'type': 'string', 'description': 'Một câu tóm tắt cho nhân viên, không có tên, số điện thoại, địa chỉ'}}}},
 ]
-
-
-class AiError(Exception):
-    """No usable reply; the customer goes to a person. Text is safe to log."""
 
 
 def system_text(answers):
@@ -89,19 +87,18 @@ def moment(now: datetime):
     return f'Bây giờ là {now:%H:%M} {days[now.weekday()]} {now:%d/%m/%Y}, ' + ('trong' if working else 'ngoài') + ' giờ làm việc của nhân viên.'
 
 
-def build_messages(history, note):
+def build_steps(history):
     """history: [(role, text)] oldest first, role khach | bot | shop. Ends with the customer's new text."""
     out = []
     for role, text in history:
-        role = 'user' if role == 'khach' else 'assistant'
-        if not out and role == 'assistant':
+        kind = 'user_input' if role == 'khach' else 'model_output'
+        if not out and kind == 'model_output':
             continue
-        if out and out[-1]['role'] == role:
-            out[-1]['content'] += '\n' + text
+        if out and out[-1]['type'] == kind:
+            out[-1]['content'][0]['text'] += '\n' + text
         else:
-            out.append({'role': role, 'content': text})
-    # Operator note after the customer's turn: a customer cannot imitate it, and the cached prefix stays the same.
-    return out + [{'role': 'system', 'content': note}]
+            out.append({'type': kind, 'content': [{'type': 'text', 'text': text}]})
+    return out
 
 
 def clean_reply(text):
@@ -117,61 +114,63 @@ def clean_reply(text):
 
 
 def cost_usd(model, usage):
-    inp, out, read, write = MODELS[model][1]
-    return ((usage.input_tokens or 0) * inp + (usage.output_tokens or 0) * out
-            + (usage.cache_read_input_tokens or 0) * read + (usage.cache_creation_input_tokens or 0) * write) / 1e6
+    inp, out, cached = MODELS[model][1]
+
+    def n(name):
+        return usage.get(f'total_{name}_tokens') or 0
+    return ((n('input') - n('cached') + n('tool_use')) * inp + n('cached') * cached + (n('output') + n('thought')) * out) / 1e6
 
 
 class Assistant:
-    def __init__(self, client, effort='medium'):
-        self.client, self.effort = client, effort
+    def __init__(self, client, thinking='medium'):
+        self.client, self.thinking = client, thinking
         self.brands = zalo_car.load()
 
     def reply(self, model, answers, history, now, tools, spend, car_checked=lambda note: None):
         """tools: {'tra_don': fn(code, last4), 'chuyen_nhan_vien': fn(reason, summary)}; spend(usd) after each call;
         car_checked(note) after each car check."""
-        messages = build_messages(history, moment(now))
-        extra = {}
-        if model.startswith('claude-opus'):   # a declined request is answered by the fallback model in the same call
-            extra = {'betas': ['server-side-fallback-2026-07-01'], 'fallbacks': 'default'}
-        system = [{'type': 'text', 'text': system_text(answers), 'cache_control': {'type': 'ephemeral'}}]
-        for _ in range(MAX_ROUNDS):
+        # the time comes last, so that the long text before it stays the same and can be cached
+        system, deadline = f'{system_text(answers)}\n\n{moment(now)}', time.time() + MAX_WAIT
+        for _ in range(MAX_KEY_CHANGES):
+            key = self.client.pick(deadline)
             try:
-                res = self.client.beta.messages.create(model=model, max_tokens=8000, system=system, tools=TOOLS, messages=messages,
-                                                       output_config={'effort': self.effort}, **extra)
-            except anthropic.AuthenticationError:
-                raise AiError('Khóa AI không đúng') from None
-            except anthropic.RateLimitError:
-                raise AiError('Dịch vụ AI đang giới hạn lượt gọi') from None
-            except anthropic.APIStatusError as exc:
-                raise AiError(f'Dịch vụ AI báo lỗi {exc.status_code}: {str(exc.message)[:150]}') from None
-            except anthropic.APIConnectionError:
-                raise AiError('Không kết nối được dịch vụ AI') from None
-            spend(cost_usd(model, res.usage))
-            if res.stop_reason == 'end_turn':
-                text = clean_reply('\n'.join(b.text for b in res.content if b.type == 'text'))
-                if not text:
-                    raise AiError('AI trả về tin trống')
-                return text
-            if res.stop_reason != 'tool_use':
-                raise AiError(f'AI dừng giữa chừng ({res.stop_reason})')
-            messages.append({'role': 'assistant', 'content': res.content})
-            messages.append({'role': 'user', 'content': [self.run(b, tools, car_checked) for b in res.content if b.type == 'tool_use']})
+                return self.rounds(key, model, system, build_steps(history), tools, spend, car_checked)
+            except KeyFailed as exc:        # start again: signed thinking steps may belong to the key's project
+                problem = exc
+        raise AiError(f'Đã thử nhiều khóa Google mà chưa được, lần cuối: {problem}')
+
+    def rounds(self, key, model, system, steps, tools, spend, car_checked):
+        for _ in range(MAX_ROUNDS):
+            res = self.client.create(key, {
+                'model': model, 'store': False, 'system_instruction': system, 'tools': TOOLS, 'input': steps,
+                'generation_config': {'thinking_level': self.thinking, 'max_output_tokens': 8000, 'tool_choice': 'validated'}})
+            spend(cost_usd(model, res.get('usage') or {}))
+            new = res.get('steps') or []
+            calls = [s for s in new if s.get('type') == 'function_call']
+            if res.get('status') == 'requires_action' and calls:
+                steps = steps + new + [self.run(c, tools, car_checked) for c in calls]     # model steps go back unchanged
+                continue
+            if res.get('status') != 'completed':
+                raise AiError(f'AI dừng giữa chừng ({res.get("status")})')
+            text = clean_reply('\n'.join(c['text'] for s in new if s.get('type') == 'model_output'
+                                         for c in s.get('content') or () if c.get('type') == 'text'))
+            if not text:
+                raise AiError('AI trả về tin trống')
+            return text
         raise AiError('AI gọi công cụ quá nhiều lần')
 
-    def run(self, block, tools, car_checked):
-        i = block.input
+    def run(self, call, tools, car_checked):
+        i, name = call.get('arguments') or {}, call['name']
+        out = {'type': 'function_result', 'name': name, 'call_id': call['id']}
         try:
-            if block.name == 'kiem_tra_xe':
+            if name == 'kiem_tra_xe':
                 result = zalo_car.check(self.brands, i['hang'], i['mau'], int(i['nam']), i['nhien_lieu'], i['loai_xe'],
                                         i['da_thay_cong_16_chan'])
                 car_checked(f'kiem_tra_xe: {i["hang"]} {i["mau"]} {i["nam"]}, ' + result.get('ket_qua', 'cần hỏi thêm'))
-            elif block.name == 'tra_don':
-                result = tools['tra_don'](str(i['ma_don']), str(i['bon_so_cuoi']))
             else:
-                result = tools['chuyen_nhan_vien'](i['ly_do'], str(i['tom_tat']))
-            return {'type': 'tool_result', 'tool_use_id': block.id, 'content': json.dumps(result, ensure_ascii=False)}
+                result = tools[name](*(str(i[k]) for k in (('ma_don', 'bon_so_cuoi') if name == 'tra_don' else ('ly_do', 'tom_tat'))))
+            return {**out, 'result': [{'type': 'text', 'text': json.dumps(result, ensure_ascii=False)}]}
         except Exception:
-            log.exception('tool %s failed', block.name)
-            return {'type': 'tool_result', 'tool_use_id': block.id, 'is_error': True,
-                    'content': 'Công cụ đang lỗi, chưa có kết quả. Báo khách là nhân viên sẽ kiểm tra.'}
+            log.exception('tool %s failed', name)
+            return {**out, 'is_error': True,
+                    'result': [{'type': 'text', 'text': 'Công cụ đang lỗi, chưa có kết quả. Báo khách là nhân viên sẽ kiểm tra.'}]}

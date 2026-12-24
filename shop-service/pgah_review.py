@@ -15,7 +15,7 @@ import unicodedata
 from datetime import datetime
 
 import pgah_ghtk
-from pgah_admin import ADMIN, now_iso
+from pgah_admin import ADMIN, PAYABLE, now_iso
 from pgah_ghtk import GhtkError, GhtkUnknown
 from pgah_telegram import MAX_AGE, RETRY_SECONDS, TelegramError, call
 from pgah_wards import WARDS
@@ -130,7 +130,7 @@ class ReviewMixin:
         with self.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             r = db.execute('SELECT * FROM orders WHERE code=?', (code,)).fetchone()
-            if r is None or r['ship_label'] or r['ship_state'] or r['status'] != 'paid' or r['fulfilment'] != 'new':
+            if r is None or r['ship_label'] or r['ship_state'] or r['status'] not in PAYABLE or r['fulfilment'] != 'new':
                 return False, f'{code} không còn chờ duyệt địa chỉ.'
             v = self.address_review(r, db)
             if v['mark'] != asked:
@@ -180,7 +180,7 @@ class ReviewMixin:
         oldest = (datetime.fromisoformat(now_iso()) - MAX_AGE).isoformat(timespec='seconds')
         with self.store.connect() as db:
             rows = db.execute("SELECT o.*, a.seen, COALESCE(a.tries,0) AS tries, COALESCE(a.next_at,0) AS next_at FROM orders o"
-                              " LEFT JOIN address_review a ON a.code=o.code WHERE o.status='paid' AND o.fulfilment='new'"
+                              " LEFT JOIN address_review a ON a.code=o.code WHERE o.status IN ('paid','cod') AND o.fulfilment='new'"
                               ' AND o.ship_label IS NULL AND o.ship_state IS NULL AND MAX(COALESCE(o.paid_at,\'\'),COALESCE(o.updated_at,\'\'))>=?'
                               ' ORDER BY o.paid_at', (oldest,)).fetchall()
             views = [(r, self.address_review(r, db)) for r in rows]

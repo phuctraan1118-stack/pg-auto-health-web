@@ -14,6 +14,7 @@ Endpoints
   POST /api/shop/sepay/webhook          SePay bank-transfer notification
   POST /api/shop/ghtk/webhook?hash=X    GHTK shipment status
   GET  /api/shop/admin                  order queues and detail, see pgah_admin.py; sign-in in pgah_login.py
+  GET  /api/shop/admin/new              type in an order (Zalo, phone, COD); POST saves it, see pgah_manual.py
   GET  /api/shop/admin/ship?code=...    review fees of several orders
   POST /api/shop/admin/ship/<action>    create | link | cancel | again | refresh | address
   GET  /api/shop/admin/bank             receiving account; POST start | confirm | cancel
@@ -56,6 +57,7 @@ import pgah_mail
 import pgah_review
 import pgah_telegram
 import pgah_users
+import pgah_manual
 import pgah_email
 import pgah_ghtk
 
@@ -188,7 +190,7 @@ CREATE TABLE IF NOT EXISTS orders (
   code TEXT PRIMARY KEY,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  status TEXT NOT NULL,            -- pending | paid | failed | expired
+  status TEXT NOT NULL,            -- pending | paid | cod | failed | expired
   fulfilment TEXT NOT NULL DEFAULT 'new',  -- new | shipped | done | cancelled | returned
   sku TEXT NOT NULL,
   qty INTEGER NOT NULL,
@@ -204,7 +206,7 @@ CREATE TABLE IF NOT EXISTS orders (
   province TEXT NOT NULL,
   note TEXT,
   ip TEXT,
-  method TEXT NOT NULL DEFAULT 'momo',  -- momo | bank
+  method TEXT NOT NULL DEFAULT 'momo',  -- momo | bank | cod
   momo_request_id TEXT,
   momo_pay_url TEXT,
   momo_trans_id TEXT,
@@ -497,7 +499,8 @@ def build_message(subject, text, html_body, to, reply_to=None):
 
 class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixin,
           pgah_review.ReviewMixin, pgah_mail.MailMixin, pgah_login.LoginMixin,
-          pgah_kol.KolAdminMixin, pgah_sales.SalesMixin, pgah_users.UsersMixin):
+          pgah_kol.KolAdminMixin, pgah_sales.SalesMixin, pgah_users.UsersMixin,
+          pgah_manual.ManualMixin):
     def __init__(self, cfg):
         self.cfg = cfg
         self.store = Store(cfg.db_path)
@@ -662,6 +665,8 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
                            " momo_message=?, updated_at=?, paid_at=? WHERE code=?",
                            (clean(payload.get('referenceCode') or tx_id, 40),
                             f'SePay {clean(payload.get("gateway"), 40)}', now_iso(), now_iso(), code))
+                if row['status'] == 'cod':       # paid ahead by transfer: a transfer order from now on, with a receipt
+                    db.execute("UPDATE orders SET method='bank', notified=0 WHERE code=?", (code,))
                 newly_paid = True
         if newly_paid:
             threading.Thread(target=self.notify_paid, args=(code,), daemon=True).start()
@@ -765,6 +770,8 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
                              " = 'done' AND done_at IS NULL THEN ? ELSE done_at END WHERE code=?",
                              (value, now_iso(), value, now_iso(), code))
             self.store.event(db, code, 'fulfilment', value)
+            if cur.rowcount == 1:
+                self.cod_sync(db, code)
             return cur.rowcount == 1
 
     # ------------------------------------------------------------ KOL affiliate
@@ -914,7 +921,7 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
         self.send_mail(kol['email'], 'Link theo dõi hoa hồng PG Auto Health',
                        f'Chào {kol["name"]},\n\nLink trang theo dõi hoa hồng của bạn (giữ riêng, không chia sẻ):\n'
                        f'{self.cfg.public_base}/vi/kol/tai-khoan/#t={kol["token"]}\n\n'
-                       'Nếu bạn không yêu cầu, có thể bỏ qua thư này.\nHỗ trợ: Zalo/hotline 0845 646 648.\n')
+                       'Nếu bạn không yêu cầu, có thể bỏ qua thư này.\nHỗ trợ: gọi 0965 000 068, Zalo 0845 646 648.\n')
 
     @property
     def mail_ready(self):
@@ -965,7 +972,7 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
                        f'Trang theo dõi doanh số và hoa hồng (giữ riêng, không chia sẻ):\n'
                        f'{c.public_base}/vi/kol/tai-khoan/#t={kol["token"]}\n\n'
                        f'Điều khoản: {c.public_base}/vi/chinh-sach/chuong-trinh-kol.html\n'
-                       'Hỗ trợ: Zalo/hotline 0845 646 648.\n')
+                       'Hỗ trợ: gọi 0965 000 068, Zalo 0845 646 648.\n')
 
     def admin_kol_action(self, action, form):
         e = clean
@@ -1138,7 +1145,7 @@ def make_handler(app):
                     return self.send(303, None, extra={'Location': pgah_login.login_url(self.path)})
                 return self.send(200, app.admin_kol_page(self.query()),
                                  'text/html; charset=utf-8')
-            if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/ship', f'{PREFIX}/admin/bank',
+            if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/new', f'{PREFIX}/admin/ship', f'{PREFIX}/admin/bank',
                         f'{PREFIX}/admin/telegram', f'{PREFIX}/admin/users', f'{PREFIX}/admin/sales', f'{PREFIX}/admin/sales.xlsx') \
                     or path.startswith(f'{PREFIX}/admin/label/'):
                 if not app.admin_ok(self.headers.get('Cookie')):
@@ -1148,6 +1155,8 @@ def make_handler(app):
                     if pdf is None:
                         return self.send(502, error, 'text/plain; charset=utf-8')
                     return self.send(200, pdf, 'application/pdf')
+                if path.endswith('/new'):
+                    return self.send(200, app.admin_manual_page(), 'text/html; charset=utf-8')
                 if path == pgah_users.USERS:
                     return self.send(200, app.admin_users_page(self.query()), 'text/html; charset=utf-8')
                 if path.endswith('/sales'):
@@ -1242,6 +1251,11 @@ def make_handler(app):
                 target = {k: form['back_' + k][:100] for k in ('q', 'tab', 'page') if form.get('back_' + k)}
                 target.update(open=form.get('uid', '')[:128], msg=app.admin_users_action(path.rsplit('/', 1)[1], form))
                 return self.send(303, None, extra={'Location': pgah_users.USERS + '?' + urlencode(target)})
+            if path == f'{PREFIX}/admin/new':
+                target, page = app.admin_manual_save(form)
+                if page:
+                    return self.send(200, page, 'text/html; charset=utf-8')
+                return self.send(303, None, extra={'Location': target})
             if path == f'{PREFIX}/admin/telegram/test':
                 return self.send(303, None, extra={'Location': f'{PREFIX}/admin/telegram?msg={quote(app.telegram_test())}'})
             if path.startswith(f'{PREFIX}/admin/bank/'):

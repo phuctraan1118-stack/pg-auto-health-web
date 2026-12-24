@@ -33,19 +33,21 @@ PHONE_DIGITS = re.compile(r'\D')
 CLAIM_SECONDS = 120        # a "creating" claim older than this means the service stopped midway
 UNPAID_DAYS = 3            # older unpaid orders move out of the daily queue
 MAX_BULK = 20
+PAYABLE = ('paid', 'cod')      # orders to be shipped: money received, or collected on delivery
 
 SHIP_COLUMNS = {
     'ship_label': 'TEXT', 'ship_partner_id': 'TEXT', 'ship_state': 'TEXT', 'ship_claimed_at': 'REAL',
     'ship_status': 'INTEGER', 'ship_status_at': 'TEXT', 'ship_reason': 'TEXT', 'ship_reason_code': 'TEXT',
     'ship_fee': 'INTEGER', 'ship_weight': 'INTEGER', 'ship_created_at': 'TEXT',
     'ship_attempt': 'INTEGER NOT NULL DEFAULT 0', 'ship_mailed': 'TEXT',
+    'ship_cod': 'INTEGER',     # what the courier collects from the buyer
 }
 TABS = (('ship', 'Cần gửi'), ('label', 'Chờ lấy hàng'), ('moving', 'Đang giao'),
         ('trouble', 'Cần xử lý'), ('unpaid', 'Chờ thanh toán'))
 MORE_TABS = (('done', 'Đã giao'), ('closed', 'Hủy hoặc hoàn'), ('dropped', 'Khách bỏ dở'))
 FULFILMENT_VI = {'new': 'Chưa gửi', 'shipped': 'Đang giao', 'done': 'Đã giao',
                  'cancelled': 'Đã hủy', 'returned': 'Đã hoàn hàng'}
-PAY_VI = {'pending': 'Chờ thanh toán', 'paid': 'Đã thanh toán', 'failed': 'Thanh toán lỗi',
+PAY_VI = {'pending': 'Chờ thanh toán', 'paid': 'Đã thanh toán', 'cod': 'Thu khi nhận hàng', 'failed': 'Thanh toán lỗi',
           'expired': 'Hết hạn thanh toán'}
 
 
@@ -95,7 +97,7 @@ def bucket(r):
         return 'label'
     if r['fulfilment'] == 'shipped':
         return 'moving'
-    if r['status'] == 'paid':
+    if r['status'] in PAYABLE:
         return 'ship'
     if r['status'] == 'pending':
         limit = (datetime.now(VN) - timedelta(days=UNPAID_DAYS)).isoformat(timespec='seconds')
@@ -129,6 +131,11 @@ class AdminMixin:
         except (TypeError, ValueError):
             w = r['ship_weight'] or r['qty'] * self.cfg.ghtk_unit_weight
         return max(1, min(w, 20000))
+
+    @staticmethod
+    def collect(r):
+        """Cash the courier takes from the buyer."""
+        return r['amount'] if r['status'] == 'cod' else 0
 
     def goods_value(self, r):
         return max(r['amount'] - r['shipping_fee'], 0)
@@ -168,25 +175,25 @@ class AdminMixin:
             return False, f'Không tìm thấy đơn {code}.'
         if r['ship_label']:
             return False, f'{code} đã có vận đơn {r["ship_label"]}.'
-        if r['status'] != 'paid' or r['fulfilment'] != 'new':
+        if r['status'] not in PAYABLE or r['fulfilment'] != 'new':
             return False, f'{code} không ở mục Cần gửi.'
         if not r['ship_state']:          # an unclear earlier attempt is only asked about again
             review = self.address_review(r)
             if review['locked']:
                 return False, f'{code}: địa chỉ cần duyệt trước. ' + ' '.join(review['reasons'])
-        weight = self.parcel_weight(r, weight)
+        weight, collect = self.parcel_weight(r, weight), self.collect(r)
         sent = pgah_ghtk.clean_order(r)
         partner = r['ship_partner_id'] or (code if not r['ship_attempt'] else f'{code}-{r["ship_attempt"] + 1}')
         with self.store.connect() as db:
             claimed = db.execute(
                 "UPDATE orders SET ship_state='creating', ship_claimed_at=?, ship_partner_id=?, ship_weight=?,"
-                " updated_at=? WHERE code=? AND ship_label IS NULL AND status='paid' AND fulfilment='new'"
+                " updated_at=? WHERE code=? AND ship_label IS NULL AND status=? AND fulfilment='new'"
                 " AND (ship_state IS NULL OR ship_state='unknown' OR (ship_state='creating' AND ship_claimed_at<?))",
-                (time.time(), partner, weight, now_iso(), code, time.time() - CLAIM_SECONDS)).rowcount
+                (time.time(), partner, weight, now_iso(), code, r['status'], time.time() - CLAIM_SECONDS)).rowcount
         if not claimed:
             return False, f'{code} đang được tạo vận đơn, chờ một chút rồi tải lại trang.'
         try:
-            res = self.ghtk.create(partner, sent, weight, self.goods_value(r), self.cfg.product_name)
+            res = self.ghtk.create(partner, sent, weight, self.goods_value(r), self.cfg.product_name, collect)
             label, fee, status = str(res['label']), pgah_ghtk.to_int(res.get('fee')), pgah_ghtk.to_int(res.get('status_id'), 1)
         except GhtkError as exc:
             if exc.code == 'ORDER_ID_EXIST' and exc.data.get('ghtk_label'):
@@ -207,18 +214,18 @@ class AdminMixin:
                 self.store.event(db, code, 'ghtk_unknown', str(exc))
             return False, f'{code}: GHTK chưa trả lời rõ, đơn nằm ở mục Cần xử lý để kiểm tra lại.'
         with self.store.connect() as db:
-            self._set_label(db, code, label, status, fee, 'ghtk_created')
+            self._set_label(db, code, label, status, fee, collect, 'ghtk_created')
             fixed = {k: sent[k] for k in ('phone', 'address', 'ward', 'province') if sent[k] != (r[k] or '')}
             if fixed:
                 self.store.event(db, code, 'address_fixed', fixed)
         self._mail_shipped(code)
         return True, f'{code}: đã tạo vận đơn {label}.'
 
-    def _set_label(self, db, code, label, status, fee, kind):
-        db.execute("UPDATE orders SET ship_label=?, ship_state='created', ship_fee=COALESCE(?,ship_fee),"
+    def _set_label(self, db, code, label, status, fee, collect, kind):
+        db.execute("UPDATE orders SET ship_label=?, ship_state='created', ship_fee=COALESCE(?,ship_fee), ship_cod=?,"
                    ' ship_created_at=?, updated_at=?, ship_status_at=NULL, ship_reason=NULL, ship_reason_code=NULL'
-                   ' WHERE code=?', (label, fee, now_iso(), now_iso(), code))
-        self.store.event(db, code, kind, {'label': label, 'status': status, 'fee': fee})
+                   ' WHERE code=?', (label, fee, collect, now_iso(), now_iso(), code))
+        self.store.event(db, code, kind, {'label': label, 'status': status, 'fee': fee, 'cod': collect})
         self._apply_status(db, code, status, None, '', '', None, kind)
 
     def ship_create_many(self, codes, weights):
@@ -253,6 +260,7 @@ class AdminMixin:
         elif status in pgah_ghtk.FAILED and f == 'done' and r['ship_status'] in pgah_ghtk.DELIVERED:
             # GHTK took back "delivered": reopen the order and hold the commission.
             db.execute("UPDATE orders SET fulfilment='shipped', done_at=NULL WHERE code=?", (code,))
+        self.cod_sync(db, code, at or now)
         return True
 
     def handle_ghtk(self, secret, data):
@@ -273,7 +281,7 @@ class AdminMixin:
             if r is None and partner:
                 r = db.execute('SELECT * FROM orders WHERE ship_partner_id=?', (partner,)).fetchone()
                 if r is not None and r['ship_label'] is None and LABEL_RE.match(label):
-                    self._set_label(db, r['code'], label, 1, None, 'ghtk_adopted')
+                    self._set_label(db, r['code'], label, 1, None, self.collect(r), 'ghtk_adopted')
             if r is None:
                 self.store.event(db, None, 'ghtk_unmatched', {'label': label, 'partner': partner, 'status': status})
                 return 200, {'success': True}
@@ -335,43 +343,53 @@ class AdminMixin:
                     log.exception('GHTK poll failed')
         threading.Thread(target=loop, daemon=True).start()
 
+    def _label_lookup(self, code, r, label, collect, force):
+        """Ask GHTK about a shipment made by hand. Returns (error, label, status, fee, collected cash)."""
+        if not self.cfg.ghtk_ready:
+            return '', label, 1, None, collect
+        try:
+            t = self.ghtk.track(label)
+        except GhtkError as exc:
+            return f'GHTK không thấy vận đơn này. {exc}', label, 1, None, collect
+        except GhtkUnknown:
+            return 'GHTK chưa trả lời, thử lại sau.', label, 1, None, collect
+        theirs, error = pgah_ghtk.to_int(t.get('pick_money')), ''
+        # GHTK's API may report another phone than the one on the shipment, so the phone alone never refuses.
+        partner = str(t.get('partner_id') or '').strip()
+        if partner != code and not force:
+            other = ORDER_CODE_RE.match(partner[:len(code)])
+            if other or not (same_name(t.get('customer_fullname'), r['name']) or same_phone(t.get('customer_tel'), r['phone'])):
+                who = ', '.join(str(t[k]).strip()[:120] for k in ('partner_id', 'customer_fullname', 'address') if t.get(k))
+                error = (f'Chưa gắn vì vận đơn không khớp đơn {code}. GHTK ghi: {who or "không có tên người nhận"}. '
+                         'Nếu đúng là đơn này, đánh dấu "Gắn dù GHTK ghi khác" rồi gắn lại.')
+        if not error and not force and collect and theirs is not None and theirs != collect:
+            error = (f'Chưa gắn vì GHTK ghi thu hộ {money(theirs)}, còn đơn này cần thu {money(collect)}. '
+                     'Nếu vẫn đúng, đánh dấu "Gắn dù GHTK ghi khác" rồi gắn lại.')
+        return (error, str(t.get('label_id') or label), pgah_ghtk.to_int(t.get('status'), 1), pgah_ghtk.to_int(t.get('ship_money')),
+                collect if theirs is None else theirs)
+
     def ship_link(self, code, label, force=False):
         """Attach a shipment the owner created by hand on the GHTK website."""
         label = (label or '').strip()
         r = self.order_row(code)
         if r is None or not LABEL_RE.match(label):
             return False, 'Mã vận đơn chưa đúng.'
-        if r['ship_label'] or r['status'] != 'paid' or r['fulfilment'] not in ('new', 'shipped'):
+        if r['ship_label'] or r['status'] not in PAYABLE or r['fulfilment'] not in ('new', 'shipped'):
             return False, f'{code} không gắn thêm vận đơn được.'
-        status, fee = 1, None
-        if self.cfg.ghtk_ready:
-            try:
-                t = self.ghtk.track(label)
-            except GhtkError as exc:
-                return False, f'GHTK không thấy vận đơn này. {exc}'
-            except GhtkUnknown:
-                return False, 'GHTK chưa trả lời, thử lại sau.'
-            # GHTK's API may report another phone than the one on the shipment, so the phone alone never refuses.
-            partner = str(t.get('partner_id') or '').strip()
-            if partner != code and not force:
-                other = ORDER_CODE_RE.match(partner[:len(code)])
-                if other or not (same_name(t.get('customer_fullname'), r['name']) or same_phone(t.get('customer_tel'), r['phone'])):
-                    who = ', '.join(str(t[k]).strip()[:120] for k in ('partner_id', 'customer_fullname', 'address') if t.get(k))
-                    return False, (f'Chưa gắn vì vận đơn không khớp đơn {code}. GHTK ghi: {who or "không có tên người nhận"}. '
-                                   'Nếu đúng là đơn này, đánh dấu "Gắn dù GHTK ghi khác" rồi gắn lại.')
-            label = str(t.get('label_id') or label)
-            status, fee = pgah_ghtk.to_int(t.get('status'), 1), pgah_ghtk.to_int(t.get('ship_money'))
+        error, label, status, fee, collect = self._label_lookup(code, r, label, self.collect(r), force)
+        if error:
+            return False, error
         with self.store.connect() as db:
             used = db.execute('SELECT code FROM orders WHERE ship_label=?', (label,)).fetchone()
             if used:
                 return False, f'Vận đơn này đã gắn với đơn {used["code"]}.'
-            self._set_label(db, code, label, status, fee, 'ghtk_linked')
+            self._set_label(db, code, label, status, fee, collect, 'ghtk_linked')
         self._mail_shipped(code)
         return True, f'{code}: đã gắn vận đơn {label}.'
 
     def _release_label(self, db, code, kind):
         db.execute("UPDATE orders SET ship_label=NULL, ship_partner_id=NULL, ship_state=NULL, ship_status=NULL,"
-                   " ship_status_at=NULL, ship_reason=NULL, ship_reason_code=NULL, ship_fee=NULL, ship_mailed=NULL,"
+                   " ship_status_at=NULL, ship_reason=NULL, ship_reason_code=NULL, ship_fee=NULL, ship_mailed=NULL, ship_cod=NULL,"
                    " ship_attempt=ship_attempt+1, fulfilment='new', updated_at=? WHERE code=?", (now_iso(), code))
         self.store.event(db, code, kind)
 
@@ -519,7 +537,8 @@ class AdminMixin:
         head = f'Có {need} đơn cần gửi' if need else 'Không còn đơn nào cần gửi'
         out = [f'<header><div><h1>{head}</h1><p>{self._subtitle()}</p></div>'
                f'<form class="find" method="get" action="{ADMIN}">{icon("search")}<label for="q">Tìm đơn</label><input id="q" name="q" '
-               f'type="search" value="{e(q)}" placeholder="Tên, số điện thoại, mã đơn"></form></header>']
+               f'type="search" value="{e(q)}" placeholder="Tên, số điện thoại, mã đơn"></form>'
+               f'<a class="btn add" href="{ADMIN}/new">{icon("plus")}Thêm đơn</a></header>']
         out.append('<div class="tabs">' + ''.join(
             f'<a class="{"on" if k == tab and not q else ""}{" warn" if k == "trouble" and count(k) else ""}" '
             f'href="{ADMIN}?tab={k}"><b>{count(k)}</b>{label}</a>' for k, label in TABS + MORE_TABS) + '</div>')
@@ -541,8 +560,8 @@ class AdminMixin:
 
     def _subtitle(self):
         if self.cfg.ghtk_ready:
-            return 'Đơn đã nhận tiền tự vào mục Cần gửi. Trạng thái giao lấy từ GHTK.'
-        return 'Đơn đã nhận tiền tự vào mục Cần gửi.'
+            return 'Đơn đã nhận tiền và đơn COD vào mục Cần gửi. Trạng thái giao lấy từ GHTK.'
+        return 'Đơn đã nhận tiền và đơn COD vào mục Cần gửi.'
 
     def _connection(self):
         c = self.cfg
@@ -597,8 +616,8 @@ class AdminMixin:
             code = e(r['code'])
             area = ', '.join(x for x in (r['ward'], r['province']) if x)
             href = f'{ADMIN}?' + e(urlencode({**where, 'open': r['code']}))
-            pay = {'bank': 'chuyển khoản', 'momo': 'MoMo'}.get(r['method'], r['method'])
-            paid = pay if r['status'] == 'paid' else 'chưa trả tiền'
+            pay = {'bank': 'chuyển khoản', 'momo': 'MoMo', 'cod': 'COD đã thu'}.get(r['method'], r['method'])
+            paid = pay if r['status'] == 'paid' else 'COD chưa thu' if r['status'] == 'cod' else 'chưa trả tiền'
             pick = (f'<td class="pick"><input type="checkbox" name="code" value="{code}" aria-label="Chọn đơn {code}"></td>'
                     if bulk else '')
             on = ' class="on"' if opened is not None and opened['code'] == r['code'] else ''
@@ -632,7 +651,7 @@ class AdminMixin:
             fee, why, fixed = self.quote_fee(r, weight)
             fee_text = f'{money(fee)}, shop trả' if fee is not None else f'<span class="bad">{e(why)}</span>'
             out.append(
-                f'<dl class="box"><dt>Hàng</dt><dd>{r["qty"]} bộ ELM327</dd><dt>Thu hộ</dt><dd>0đ, khách đã trả</dd>'
+                f'<dl class="box"><dt>Hàng</dt><dd>{r["qty"]} bộ ELM327</dd><dt>Thu hộ</dt><dd>{f"<b>{money(r['amount'])}</b> khi giao" if self.collect(r) else "0đ, khách đã trả"}</dd>'
                 f'<dt>Phí GHTK</dt><dd>{fee_text}</dd>'
                 + (f'<dt>Gửi GHTK</dt><dd>{e(fixed)}<small>Đã tự sửa cho đúng cách ghi của GHTK</small></dd>' if fixed else '')
                 + f'<dt>Lấy tại</dt><dd>{e(self.cfg.ghtk_pick_address)}, {e(self.cfg.ghtk_pick_ward)}</dd>'
@@ -653,7 +672,11 @@ class AdminMixin:
             out.append(f'<dl class="box"><dt>Vận đơn</dt><dd><a target="_blank" rel="noopener" href="{pgah_email.TRACK_URL}{lab}">{e(r["ship_label"])}</a></dd>'
                        f'<dt>Trạng thái</dt><dd>{e(self._ship_text(r))}</dd>'
                        + (f'<dt>Cập nhật</dt><dd>{e(when(r["ship_status_at"]))}</dd>' if r['ship_status_at'] else '')
-                       + (f'<dt>Phí GHTK</dt><dd>{money(r["ship_fee"])}</dd>' if r['ship_fee'] else '') + '</dl>')
+                       + (f'<dt>Phí GHTK</dt><dd>{money(r["ship_fee"])}</dd>' if r['ship_fee'] else '')
+                       + (f'<dt>Thu hộ</dt><dd>{money(r["ship_cod"])}</dd>' if r['ship_cod'] else '') + '</dl>')
+            if r['ship_cod'] and r['status'] == 'paid' and r['method'] != 'cod' and b in ('label', 'moving', 'trouble'):
+                out.append(f'<div class="msg note">Khách đã chuyển khoản nhưng vận đơn vẫn thu hộ {money(r["ship_cod"])}. '
+                           'Sửa tiền thu hộ trên GHTK về 0đ để khách không trả hai lần.</div>')
             if ready:
                 acts = []
                 if b == 'label':
@@ -681,7 +704,7 @@ class AdminMixin:
                              for k, t in (('name', 'Người nhận'), ('phone', 'Số điện thoại'), ('address', 'Số nhà, đường'),
                                           ('ward', 'Phường/Xã'), ('province', 'Tỉnh/Thành phố')))
             out.append('<details><summary>Sửa người nhận</summary>' + self._post('address', code, 'Lưu', inner=fields) + '</details>')
-        if not r['ship_label'] and not r['ship_state'] and b in ('ship', 'moving') and r['status'] == 'paid':
+        if not r['ship_label'] and not r['ship_state'] and b in ('ship', 'moving') and r['status'] in PAYABLE:
             out.append('<details><summary>Đã tạo vận đơn trên GHTK rồi</summary>'
                        + self._post('link', code, 'Gắn vận đơn', inner='<label for="lb">Mã vận đơn GHTK</label><input id="lb" name="label" required>'
                                     '<label><input type="checkbox" name="force" value="1"> Gắn dù GHTK ghi khác tên hoặc số điện thoại</label>')
@@ -712,6 +735,8 @@ class AdminMixin:
                  ('Tạo vận đơn', when(r['ship_created_at']) if r['ship_label'] else '', bool(r['ship_label'])),
                  ('GHTK đã lấy hàng', '', picked),
                  ('Giao thành công', when(r['done_at']) if done else '', done)]
+        if r['method'] == 'cod':              # money comes last
+            steps.append(('Đã thu tiền COD', *steps.pop(1)[1:]))
         return '<ol class="steps">' + ''.join(
             f'<li class="{"ok" if ok else ""}">{t}{f"<small>{e(note)}</small>" if note else ""}</li>'
             for t, note, ok in steps) + '</ol>'
@@ -736,7 +761,7 @@ class AdminMixin:
                         f'<input type="hidden" name="weight_{code}" value="{self.parcel_weight(r)}">')
             else:
                 last = f'<small class="bad">Bỏ qua: {e(why)}</small>'
-            body.append(f'<tr><td><a href="{ADMIN}?tab=ship&amp;open={code}">{code}</a><small>{r["qty"]} bộ, {self.parcel_weight(r)} g</small></td>'
+            body.append(f'<tr><td><a href="{ADMIN}?tab=ship&amp;open={code}">{code}</a><small>{r["qty"]} bộ, {self.parcel_weight(r)} g{", thu hộ " + money(r["amount"]) if self.collect(r) else ""}</small></td>'
                         f'<td><b>{e(r["name"])}</b><small>{e(pgah_email.address(r))}</small>'
                         + (f'<small class="ok">Gửi GHTK: {e(fixed)}</small>' if fixed else '') + f'</td><td>{last}</td></tr>')
         confirm = (f'<div class="bulk"><span>Tổng phí ước tính {money(total)}, shop trả</span>'

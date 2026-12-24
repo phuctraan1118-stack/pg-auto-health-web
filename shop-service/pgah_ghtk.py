@@ -138,8 +138,8 @@ class Ghtk:
             raise GhtkUnknown('no fee')
         return amount
 
-    def create(self, partner_id, order, weight_g, value, product_name):
-        """Create the shipment. The shop pays shipping and nothing is collected from the buyer."""
+    def create(self, partner_id, order, weight_g, value, product_name, collect=0):
+        """Create the shipment. The shop pays shipping; `collect` is the cash taken from the buyer."""
         c = self.cfg
         payload = {
             'products': [{'name': product_name, 'weight': round(weight_g / 1000 / order['qty'], 4),
@@ -150,7 +150,7 @@ class Ghtk:
                 'pick_ward': c.ghtk_pick_ward, 'pick_province': c.ghtk_pick_province, 'pick_tel': c.ghtk_pick_tel,
                 'name': order['name'], 'tel': order['phone'], 'address': order['address'],
                 'ward': order['ward'] or '', 'province': order['province'], 'hamlet': 'Khác',
-                'is_freeship': 1, 'pick_money': 0, 'value': value, 'total_weight': weight_g / 1000,
+                'is_freeship': 1, 'pick_money': collect, 'value': value, 'total_weight': weight_g / 1000,
                 'transport': c.ghtk_transport, 'pick_option': 'cod', 'tags': c.ghtk_tags,
                 'note': (order['note'] or '')[:120],
             },

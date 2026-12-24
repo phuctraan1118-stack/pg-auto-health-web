@@ -60,8 +60,9 @@ def call(endpoint, token, method, payload, timeout=15):
 
 
 def order_text(row):
-    how = 'MoMo' if row['method'] == 'momo' else 'chuyển khoản'
-    lines = [f'Đơn mới đã thanh toán: {row["code"]}', f'{row["qty"]} bộ, {money(row["amount"])}, {how}',
+    how = {'momo': 'MoMo', 'cod': 'tiền thu hộ'}.get(row['method'], 'chuyển khoản')
+    title = 'Đơn COD đã giao, đã thu tiền' if row['method'] == 'cod' else 'Đơn mới đã thanh toán'
+    lines = [f'{title}: {row["code"]}', f'{row["qty"]} bộ, {money(row["amount"])}, {how}',
              f'Giao đến: {row["province"]}']
     if row['kol_code']:
         lines.append(f'Mã KOL: {row["kol_code"]}')

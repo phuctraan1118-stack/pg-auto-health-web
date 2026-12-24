@@ -11,8 +11,9 @@ SELLER = {
     'tax_id': '1102098797',
     'address': 'Số 14 đường số 7, KDC đường 10, xã Bến Lức, tỉnh Tây Ninh, Việt Nam',
     'phone': '0965 000 068',
-    'hotline': '0845 646 648',   # hỗ trợ khách, có Zalo (chủ shop 15/12)
-    'hotline_href': '+84845646648',
+    'hotline': '0965 000 068',   # gọi hỗ trợ (chủ shop 24/12)
+    'hotline_href': '+84965000068',
+    'zalo': '0845 646 648',
 }
 PLAY = 'https://play.google.com/store/apps/details?id=vn.phamgia.autohealth'
 TRACK_URL = 'https://i.ghtk.vn/'   # GHTK public tracking page, + label
@@ -38,7 +39,20 @@ def when(iso):
 
 
 def method_label(row):
-    return 'Chuyển khoản ngân hàng (SePay)' if row['method'] == 'bank' else 'Ví MoMo'
+    return {'bank': 'Chuyển khoản ngân hàng (SePay)', 'cod': 'Thanh toán khi nhận hàng (COD)'}.get(row['method'], 'Ví MoMo')
+
+
+def is_cod(row):
+    """The buyer still has to pay the courier."""
+    return row['status'] == 'cod'
+
+
+def total_label(row):
+    return 'Trả khi nhận hàng' if is_cod(row) else 'Tổng thanh toán'
+
+
+def _label(row):
+    return row['ship_label'] if 'ship_label' in row.keys() else None
 
 
 def address(row):
@@ -70,7 +84,7 @@ def _shell(preheader, body, base):
 <tr><td style="background:#ffffff;padding:36px 32px 8px">{body}</td></tr>
 <tr><td style="background:#ffffff;border-radius:0 0 18px 18px;padding:8px 32px 32px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid {LINE}"><tr>
-<td style="padding-top:20px;font:400 14px/1.6 {FONT};color:{MUTE}">Cần hỗ trợ? Gọi hoặc Zalo <a href="tel:{SELLER['hotline_href']}" style="color:{INK};font-weight:600;text-decoration:none">{SELLER['hotline']}</a>, hoặc trả lời email này.</td>
+<td style="padding-top:20px;font:400 14px/1.6 {FONT};color:{MUTE}">Cần hỗ trợ? Gọi <a href="tel:{SELLER['hotline_href']}" style="color:{INK};font-weight:600;text-decoration:none">{SELLER['hotline']}</a>, Zalo {SELLER['zalo']} hoặc trả lời email này.</td>
 </tr></table></td></tr>
 <tr><td style="padding:22px 24px 0;font:400 12px/1.7 {FONT};color:#7d8897;text-align:center">
 <b style="color:#4a5565">{e(SELLER['company'])}</b><br>MST {SELLER['tax_id']} · {e(SELLER['address'])}<br>
@@ -123,7 +137,7 @@ def _order_block(row, cfg, base):
 {_discount_row(row)}{_row(_vat_label(row), money(row['vat_amount']))}
 {_row('Phí vận chuyển', 'Miễn phí' if not ship else money(ship))}
 <tr><td colspan="2" style="border-top:1px solid {LINE};font-size:0;line-height:0;padding-top:6px">&nbsp;</td></tr>
-{_row('Tổng thanh toán', money(row['amount']), strong=True, color=TEAL, size=20)}
+{_row(total_label(row), money(row['amount']), strong=True, color=TEAL, size=20)}
 </table></td></tr></table>"""
     details = f"""<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:16px;background:#f7f9fb;border-radius:14px">
 <tr><td style="padding:16px 18px">
@@ -131,7 +145,8 @@ def _order_block(row, cfg, base):
 {_row('Mã đơn', f'<span style="font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:700">{e(row["code"])}</span>')}
 {_row('Thời gian đặt', e(when(row['created_at'])))}
 {_row('Thanh toán', e(method_label(row)))}
-{_row('Mã giao dịch', e(row['momo_trans_id'] or '-'))}
+{_row('Mã giao dịch', e(row['momo_trans_id'] or '-')) if row['method'] != 'cod' else ''}
+{_row('Mã vận đơn GHTK', f'<a href="{TRACK_URL}{e(_label(row))}" style="color:#0a7d5a;font-weight:600">{e(_label(row))}</a>') if _label(row) else ''}
 </table></td></tr></table>"""
     ship_to = f"""<p style="margin:26px 0 8px;font:700 13px/1 {FONT};color:{MUTE};letter-spacing:.06em;text-transform:uppercase">Giao đến</p>
 <p style="margin:0;font:400 15px/1.65 {FONT};color:{INK}"><b>{e(row['name'])}</b> · {e(row['phone'])}<br>{e(address(row))}</p>""" + (
@@ -149,15 +164,16 @@ def _plain(row, cfg, intro, outro):
                if _discount(row) else []),
              f'{_vat_label(row)}: {money(row["vat_amount"])}',
              f'Phí vận chuyển: {money(row["shipping_fee"]) if row["shipping_fee"] else "Miễn phí"}',
-             f'Tổng thanh toán: {money(row["amount"])}',
-             f'Thanh toán: {method_label(row)}, mã giao dịch {row["momo_trans_id"] or "-"}',
+             f'{total_label(row)}: {money(row["amount"])}',
+             f'Thanh toán: {method_label(row)}' + (f', mã giao dịch {row["momo_trans_id"] or "-"}' if row['method'] != 'cod' else ''),
+             *([f'Mã vận đơn GHTK: {_label(row)}, theo dõi tại {TRACK_URL}{_label(row)}'] if _label(row) else []),
              '',
              f'Giao đến: {row["name"]} · {row["phone"]}',
              address(row)]
     if row['note']:
         lines.append(f'Ghi chú: {row["note"]}')
     lines += ['', outro, '',
-              f'Hỗ trợ (gọi/Zalo): {SELLER["hotline"]} · {cfg.public_base}/vi/chinh-sach-ban-hang.html',
+              f'Hỗ trợ: gọi {SELLER["hotline"]}, Zalo {SELLER["zalo"]} · {cfg.public_base}/vi/chinh-sach-ban-hang.html',
               f'{SELLER["company"]} · MST {SELLER["tax_id"]}', SELLER['address']]
     return '\n'.join(lines) + '\n'
 
@@ -166,26 +182,34 @@ def buyer_email(row, cfg):
     """Receipt for the buyer: (subject, text, html)."""
     base = cfg.public_base
     e = escape
-    first = row['name']
+    first, cod = row['name'], is_cod(row)
+    tag, title = ('THANH TOÁN KHI NHẬN HÀNG', 'shop đã nhận đơn hàng của bạn') if cod else ('ĐÃ THANH TOÁN', 'đơn hàng đã được xác nhận')
+    lead = (f'Đơn <b style="color:{INK}">{e(row["code"])}</b> sẽ được giao qua Giao Hàng Tiết Kiệm. Bạn được mở xem hàng trước, rồi trả '
+            f'<b style="color:{INK}">{money(row["amount"])}</b> khi nhận. Không phải trả thêm phí giao hàng.' if cod else
+            f'PG Auto Health đã nhận đủ thanh toán cho đơn <b style="color:{INK}">{e(row["code"])}</b>. Shop sẽ liên hệ qua số điện thoại của bạn trước khi giao hàng.')
     subject = f'Xác nhận đơn hàng {row["code"]} · PG Auto Health'
     steps = ''.join(
         f'<tr><td width="34" valign="top" style="padding:0 0 14px"><div style="width:24px;height:24px;border-radius:12px;background:{bg};color:{fg};font:700 12px/24px {FONT};text-align:center">{n}</div></td>'
         f'<td valign="top" style="padding:2px 0 14px;font:400 14px/1.55 {FONT};color:{MUTE}"><b style="color:{INK}">{t}</b><br>{d}</td></tr>'
         for n, t, d, bg, fg in (
-            ('✓', 'Đã nhận thanh toán', 'Đơn của bạn đã được xác nhận.', TEAL, '#ffffff'),
+            ('✓', 'Đã nhận đơn hàng' if cod else 'Đã nhận thanh toán', 'Đơn của bạn đã được xác nhận.', TEAL, '#ffffff'),
+            ('2', 'Nhận hàng và thanh toán', f'Mở xem hàng rồi trả {money(row["amount"])} tiền mặt cho nhân viên Giao Hàng Tiết Kiệm.', '#e9eef3', INK) if cod else
             ('2', 'Đóng gói và giao hàng', 'Shop gọi điện xác nhận và báo thời gian giao dự kiến.', '#e9eef3', INK),
             ('3', 'Cài ứng dụng PG Auto Health', 'Tải sẵn app để kết nối ngay khi nhận bộ OBD.', '#e9eef3', INK),
         ))
-    body = f"""<p style="margin:0 0 10px"><span style="display:inline-block;padding:6px 12px;border-radius:999px;background:#e7f8f1;color:#0a7d5a;font:600 12px/1 {FONT};letter-spacing:.03em">ĐÃ THANH TOÁN</span></p>
-<h1 style="margin:0 0 10px;font:700 26px/1.25 {FONT};color:{INK};letter-spacing:-.01em">Cảm ơn {e(first)}, đơn hàng đã được xác nhận</h1>
-<p style="margin:0 0 26px;font:400 15px/1.65 {FONT};color:{MUTE}">PG Auto Health đã nhận đủ thanh toán cho đơn <b style="color:{INK}">{e(row['code'])}</b>. Shop sẽ liên hệ qua số điện thoại của bạn trước khi giao hàng.</p>
+    body = f"""<p style="margin:0 0 10px"><span style="display:inline-block;padding:6px 12px;border-radius:999px;background:#e7f8f1;color:#0a7d5a;font:600 12px/1 {FONT};letter-spacing:.03em">{tag}</span></p>
+<h1 style="margin:0 0 10px;font:700 26px/1.25 {FONT};color:{INK};letter-spacing:-.01em">Cảm ơn {e(first)}, {title}</h1>
+<p style="margin:0 0 26px;font:400 15px/1.65 {FONT};color:{MUTE}">{lead}</p>
 {_order_block(row, cfg, base)}
 <p style="margin:30px 0 14px;font:700 13px/1 {FONT};color:{MUTE};letter-spacing:.06em;text-transform:uppercase">Tiếp theo</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">{steps}</table>
 <p style="margin:4px 0 18px;font-size:0">{_stores(base)}</p>"""
-    html = _shell(f'Đơn {row["code"]} đã thanh toán {money(row["amount"])}. Shop sẽ liên hệ khi giao hàng.', body, base)
-    text = _plain(row, cfg, f'Cảm ơn {first}, PG Auto Health đã nhận thanh toán cho đơn hàng của bạn.',
-                  'Shop sẽ gọi điện xác nhận và báo thời gian giao dự kiến. Tải app PG Auto Health: '
+    preview = (f'Đơn {row["code"]}, trả {money(row["amount"])} khi nhận hàng.' if cod else
+               f'Đơn {row["code"]} đã thanh toán {money(row["amount"])}. Shop sẽ liên hệ khi giao hàng.')
+    html = _shell(preview, body, base)
+    text = _plain(row, cfg, f'Cảm ơn {first}, PG Auto Health đã nhận ' + ('đơn hàng của bạn.' if cod else 'thanh toán cho đơn hàng của bạn.'),
+                  (f'Bạn được mở xem hàng trước, rồi trả {money(row["amount"])} tiền mặt khi nhận.' if cod else
+                   'Shop sẽ gọi điện xác nhận và báo thời gian giao dự kiến.') + ' Tải app PG Auto Health: '
                   f'{APPSTORE} · {PLAY}')
     return subject, text, html
 
@@ -211,9 +235,10 @@ def shipped_email(row, cfg):
     e = escape
     label = row['ship_label']
     link = TRACK_URL + quote(label, safe='')
+    pay = f'Bạn trả {money(row["amount"])} khi nhận hàng' if is_cod(row) else 'Bạn không phải trả thêm tiền khi nhận hàng'
     subject = f'Mã vận đơn của đơn {row["code"]} · PG Auto Health'
     body = f"""<h1 style="margin:0 0 10px;font:700 26px/1.25 {FONT};color:{INK};letter-spacing:-.01em">{e(row['name'])}, đơn hàng của bạn đã có mã vận đơn</h1>
-<p style="margin:0 0 22px;font:400 15px/1.65 {FONT};color:{MUTE}">Đơn <b style="color:{INK}">{e(row['code'])}</b> được giao qua Giao Hàng Tiết Kiệm. Trạng thái sẽ hiện sau khi đơn vị giao hàng lấy hàng tại shop. Bạn không phải trả thêm tiền khi nhận hàng và được mở xem trước khi nhận.</p>
+<p style="margin:0 0 22px;font:400 15px/1.65 {FONT};color:{MUTE}">Đơn <b style="color:{INK}">{e(row['code'])}</b> được giao qua Giao Hàng Tiết Kiệm. Trạng thái sẽ hiện sau khi đơn vị giao hàng lấy hàng tại shop. {pay} và được mở xem trước khi nhận.</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f9fb;border-radius:14px"><tr><td style="padding:16px 18px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
 {_row('Mã vận đơn', e(label), strong=True)}
@@ -224,8 +249,8 @@ def shipped_email(row, cfg):
     html = _shell(f'Mã vận đơn {label}', body, cfg.public_base)
     text = (f'{row["name"]}, đơn hàng {row["code"]} được giao qua Giao Hàng Tiết Kiệm.\n\n'
             f'Mã vận đơn: {label}\nTheo dõi: {link}\nGiao đến: {address(row)}\n\n'
-            'Bạn không phải trả thêm tiền khi nhận hàng và được mở xem trước khi nhận.\n\n'
-            f'Hỗ trợ (gọi/Zalo): {SELLER["hotline"]}\n{SELLER["company"]}\n')
+            f'{pay} và được mở xem trước khi nhận.\n\n'
+            f'Hỗ trợ: gọi {SELLER["hotline"]}, Zalo {SELLER["zalo"]}\n{SELLER["company"]}\n')
     return subject, text, html
 
 
@@ -265,5 +290,5 @@ def delivered_email(row, cfg):
         'Không thao tác ứng dụng khi đang lái xe. Các thông số hiển thị tùy theo xe.',
         f'Tải ứng dụng: {APPSTORE} · {PLAY}', '', *(f'{t} {d}' for t, d in policies),
         f'Chính sách đầy đủ: {base}/vi/chinh-sach-ban-hang.html', '',
-        f'Hỗ trợ (gọi/Zalo): {SELLER["hotline"]}', SELLER['company'], ''])
+        f'Hỗ trợ: gọi {SELLER["hotline"]}, Zalo {SELLER["zalo"]}', SELLER['company'], ''])
     return subject, text, html

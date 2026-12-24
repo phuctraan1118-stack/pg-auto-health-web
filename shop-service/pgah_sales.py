@@ -94,10 +94,10 @@ class SalesMixin:
     """Needs store, kol_ledger and _shell from App."""
 
     def _sales(self, a, b):
-        """Paid orders with a payment date in [a, b]; each is (row, day, commission)."""
+        """Paid orders with a payment date in [a, b], and COD parcels that came back; each is (row, day, commission)."""
         out = []
         with self.store.connect() as db:
-            rows = db.execute("SELECT * FROM orders WHERE status='paid' AND substr(COALESCE(paid_at,created_at),1,10) BETWEEN ? AND ?"
+            rows = db.execute("SELECT * FROM orders WHERE (status='paid' OR (status='cod' AND fulfilment='returned')) AND substr(COALESCE(paid_at,created_at),1,10) BETWEEN ? AND ?"
                               ' ORDER BY COALESCE(paid_at,created_at), code', (a.isoformat(), b.isoformat())).fetchall()
             commission = {}
             for code in {r['kol_code'] for r in rows if r['kol_code']}:
@@ -152,6 +152,10 @@ class SalesMixin:
             for i, (k, n) in enumerate(bars.items()))
             + '</div><div class="days" aria-hidden="true">' + ''.join(f'<span>{k if i % every == 0 else ""}</span>' for i, k in enumerate(bars))
             + '</div></section></div>')
+        with self.store.connect() as db:
+            waiting, owed = db.execute("SELECT COUNT(*), COALESCE(SUM(amount),0) FROM orders WHERE status='cod' AND fulfilment IN ('new','shipped')").fetchone()
+        if waiting:
+            out.append(f'<div class="msg note">Chưa tính {waiting} đơn COD chưa giao xong, tổng {money(owed)}. Tiền tự vào đây khi GHTK báo đã giao.</div>')
         if void:
             out.append(f'<div class="msg note">Không tính {len(void)} đơn đã hủy hoặc trả hàng, tổng {money(sum(r["amount"] for r, _, _ in void))}. '
                        'Các đơn này nằm ở trang tính thứ hai trong tệp Excel.</div>')
@@ -165,7 +169,7 @@ class SalesMixin:
 
         def sheet(items):
             rows = [head] + [[r['code'], day, r['qty'], r['amount'], r['amount'] - r['vat_amount'], r['vat_amount'],
-                              'MoMo' if r['method'] == 'momo' else 'Chuyển khoản', r['ship_fee'] or 0, r['kol_code'] or '', com,
+                              {'momo': 'MoMo', 'cod': 'COD' if r['status'] == 'paid' else 'COD, chưa thu'}.get(r['method'], 'Chuyển khoản'), r['ship_fee'] or 0, r['kol_code'] or '', com,
                               state.get(r['fulfilment'], r['fulfilment'])] for r, day, com in items]
             if items:
                 last = len(rows)

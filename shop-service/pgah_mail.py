@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timedelta
 
 import pgah_email
-from pgah_admin import EMAIL_RE, VN, now_iso, when
+from pgah_admin import EMAIL_RE, PAYABLE, VN, now_iso, when
 
 log = logging.getLogger('pgah-shop.mail')
 # Long enough to outlast a daily sending limit; after these the owner has to press the button.
@@ -114,7 +114,7 @@ class MailMixin:
             return False, 'Email chưa đúng.'
         with self.store.connect() as db:
             r = db.execute('SELECT * FROM orders WHERE code=?', (code,)).fetchone()
-            if r is None or r['status'] != 'paid' or not self._mail_applies(r, kind):
+            if r is None or r['status'] not in PAYABLE or not self._mail_applies(r, kind):
                 return False, 'Đơn này chưa có mail để gửi.'
             if email != (r['email'] or ''):
                 db.execute('UPDATE orders SET email=?, updated_at=? WHERE code=?', (email, now_iso(), code))
@@ -134,7 +134,7 @@ class MailMixin:
 
     def mail_box(self, r):
         """State of the buyer's mails, for the order panel."""
-        if r['status'] != 'paid':
+        if r['status'] not in PAYABLE:
             return ''
         e = html.escape
         with self.store.connect() as db:
@@ -144,7 +144,7 @@ class MailMixin:
             if not self._mail_applies(r, kind):
                 continue
             m = rows.get(kind)
-            before = {'paid': r['notified'], 'shipped': r['ship_mailed'] == r['ship_label'], 'delivered': False}[kind]
+            before = {'paid': r['notified'] == 1, 'shipped': r['ship_mailed'] == r['ship_label'], 'delivered': False}[kind]
             if m and m['sent_at']:
                 text, ok = f'Đã gửi {when(m["sent_at"])}', True
             elif m and m['next_at'] and not m['tries'] and m['next_at'] > time.time() + 60:

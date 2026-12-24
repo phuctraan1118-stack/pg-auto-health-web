@@ -41,5 +41,5 @@
 
 # Shop
 - Công ty CP Truyền thông Phạm Gia Media, MST 1102098797, Số 14 đường số 7, KDC đường 10, xã Bến Lức, tỉnh Tây Ninh.
-- Nhân viên làm việc 8:00–17:30 thứ Hai đến thứ Bảy, trừ ngày lễ. Số hỗ trợ khách 0965 000 068.
+- Nhân viên làm việc 8:00–17:30 thứ Hai đến thứ Bảy, trừ ngày lễ. Số điện thoại hỗ trợ (để gọi) 0965 000 068. Số Zalo của shop 0845 646 648.
 - Hợp tác KOL: https://pgautohealth.com/vi/kol/

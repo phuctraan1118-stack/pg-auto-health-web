@@ -20,6 +20,8 @@ Endpoints
   GET  /api/shop/admin/bank             receiving account; POST start | confirm | cancel
   GET  /api/shop/admin/telegram         order messages to the owner; POST test
   GET  /api/shop/admin/users            app accounts; POST gift | remove-device | sign-out | lock | unlock
+  GET  /api/shop/admin/channels         shared stock count and TikTok Shop products, see pgah_channels.py; POST <action>
+  GET  /api/shop/admin/channels/tiktok  TikTok sends the owner back here after the consent page
   GET  /api/shop/admin/label/<code>     GHTK label PDF
   POST /api/shop/admin/orders/<code>    set fulfilment status (signed in)
   GET  /api/shop/kol/check?code=X       is a KOL referral code active (public)
@@ -50,6 +52,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pgah_admin
 import pgah_bank
+import pgah_channels
 import pgah_kol
 import pgah_sales
 import pgah_login
@@ -60,6 +63,7 @@ import pgah_users
 import pgah_manual
 import pgah_email
 import pgah_ghtk
+import pgah_tiktok
 
 VN = timezone(timedelta(hours=7))
 PREFIX = '/api/shop'
@@ -146,6 +150,13 @@ class Config:
         self.app_api_url = env('APP_API_URL').rstrip('/')
         self.app_api_key = env('APP_API_KEY')
         self.app_api_cert = env('APP_API_CERT')
+        # TikTok Shop, see pgah_tiktok.py. The keys are written by nhap-tiktok.py on the server.
+        self.tiktok_app_key = env('TIKTOK_APP_KEY')
+        self.tiktok_app_secret = env('TIKTOK_APP_SECRET')
+        self.tiktok_service_id = env('TIKTOK_SERVICE_ID')
+        self.tiktok_endpoint = env('TIKTOK_ENDPOINT', 'https://open-api.tiktokglobalshop.com').rstrip('/')
+        self.tiktok_auth_endpoint = env('TIKTOK_AUTH_ENDPOINT', 'https://auth.tiktok-shops.com').rstrip('/')
+        self.tiktok_authorize_url = env('TIKTOK_AUTHORIZE_URL', 'https://services.tiktokshop.com/open/authorize')
         for v in (self.kol_discount_bps, self.kol_rate_bps, self.kol_rate2_bps):
             if not 0 <= v <= 10000:
                 raise ValueError('Invalid KOL rate')
@@ -272,7 +283,8 @@ class Store:
         if folder:
             os.makedirs(folder, exist_ok=True)
         with self.connect() as db:
-            db.executescript(SCHEMA + pgah_telegram.SCHEMA + pgah_review.SCHEMA + pgah_mail.SCHEMA + pgah_login.SCHEMA)
+            db.executescript(SCHEMA + pgah_telegram.SCHEMA + pgah_review.SCHEMA + pgah_mail.SCHEMA + pgah_login.SCHEMA
+                             + pgah_channels.SCHEMA)
             columns = {r['name'] for r in db.execute('PRAGMA table_info(orders)')}
             if 'method' not in columns:
                 db.execute("ALTER TABLE orders ADD COLUMN method TEXT NOT NULL DEFAULT 'momo'")
@@ -500,7 +512,7 @@ def build_message(subject, text, html_body, to, reply_to=None):
 class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixin,
           pgah_review.ReviewMixin, pgah_mail.MailMixin, pgah_login.LoginMixin,
           pgah_kol.KolAdminMixin, pgah_sales.SalesMixin, pgah_users.UsersMixin,
-          pgah_manual.ManualMixin):
+          pgah_manual.ManualMixin, pgah_channels.ChannelsMixin):
     def __init__(self, cfg):
         self.cfg = cfg
         self.store = Store(cfg.db_path)
@@ -512,6 +524,9 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
         self.load_bank()
         self.link_mails = {}     # KOL id -> time its dashboard link was last emailed
         self.telegram_wake = threading.Event()
+        self.tiktok = pgah_tiktok.TikTok(cfg)
+        self.channel_lock = threading.RLock()
+        self.channels_wake = threading.Event()
         self.mail_lock = threading.Lock()
         self.login_fails, self.login_sent, self.login_codes = {}, {}, {}
 
@@ -530,11 +545,11 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
             return True
 
     def product(self):
-        c = self.cfg
+        c, left = self.cfg, self.sellable()
         return {
             'sku': c.sku, 'name': c.product_name, 'price': c.price,
-            'shipping_fee': c.shipping_fee, 'max_qty': c.max_qty,
-            'open': c.accepting, 'payment': c.methods, 'currency': 'VND',
+            'shipping_fee': c.shipping_fee, 'max_qty': c.max_qty if left is None else max(1, min(c.max_qty, left)),
+            'open': c.accepting and left != 0, 'payment': c.methods, 'currency': 'VND',
             'price_includes_vat': c.price_includes_vat, 'vat_rate_bps': c.vat_rate_bps,
             'shipping_fee_is_final': True, 'kol_discount_bps': c.kol_discount_bps,
         }
@@ -561,7 +576,12 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
             return 503, {'error': 'closed', 'message': 'Cửa hàng đang tạm ngưng nhận đơn online.'}
         if data.get('website'):  # honeypot field, hidden from people
             return 400, {'error': 'invalid'}
+        left = self.sellable()
+        if left == 0:
+            return 503, {'error': 'sold_out', 'message': 'Sản phẩm tạm hết hàng. Vui lòng quay lại sau hoặc gọi 0965 000 068.'}
         errors, order = validate_order(data, c)
+        if left is not None and 'qty' not in errors and order['qty'] > left:
+            errors['qty'] = f'Hiện chỉ còn {left} bộ.'
         if errors:
             return 422, {'error': 'validation', 'fields': errors}
         kol_code = None
@@ -1146,7 +1166,7 @@ def make_handler(app):
                 return self.send(200, app.admin_kol_page(self.query()),
                                  'text/html; charset=utf-8')
             if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/new', f'{PREFIX}/admin/ship', f'{PREFIX}/admin/bank',
-                        f'{PREFIX}/admin/telegram', f'{PREFIX}/admin/users', f'{PREFIX}/admin/sales', f'{PREFIX}/admin/sales.xlsx') \
+                        f'{PREFIX}/admin/telegram', f'{PREFIX}/admin/users', pgah_channels.CHANNELS, pgah_tiktok.CALLBACK, f'{PREFIX}/admin/sales', f'{PREFIX}/admin/sales.xlsx') \
                     or path.startswith(f'{PREFIX}/admin/label/'):
                 if not app.admin_ok(self.headers.get('Cookie')):
                     return self.send(303, None, extra={'Location': pgah_login.login_url(self.path)})
@@ -1157,6 +1177,11 @@ def make_handler(app):
                     return self.send(200, pdf, 'application/pdf')
                 if path.endswith('/new'):
                     return self.send(200, app.admin_manual_page(), 'text/html; charset=utf-8')
+                if path == pgah_tiktok.CALLBACK:
+                    from urllib.parse import quote
+                    return self.send(303, None, extra={'Location': f'{pgah_channels.CHANNELS}?msg={quote(app.tiktok_callback(self.query()))}'})
+                if path == pgah_channels.CHANNELS:
+                    return self.send(200, app.admin_channels_page(clean(self.query().get('msg'), 600)), 'text/html; charset=utf-8')
                 if path == pgah_users.USERS:
                     return self.send(200, app.admin_users_page(self.query()), 'text/html; charset=utf-8')
                 if path.endswith('/sales'):
@@ -1256,6 +1281,10 @@ def make_handler(app):
                 if page:
                     return self.send(200, page, 'text/html; charset=utf-8')
                 return self.send(303, None, extra={'Location': target})
+            if path.startswith(pgah_channels.CHANNELS + '/'):
+                action = path.rsplit('/', 1)[1]
+                target = app.tiktok_connect() if action == 'connect' else None
+                return self.send(303, None, extra={'Location': target or f'{pgah_channels.CHANNELS}?msg={quote(app.admin_channels_action(action, form))}'})
             if path == f'{PREFIX}/admin/telegram/test':
                 return self.send(303, None, extra={'Location': f'{PREFIX}/admin/telegram?msg={quote(app.telegram_test())}'})
             if path.startswith(f'{PREFIX}/admin/bank/'):
@@ -1282,6 +1311,7 @@ def main():
     app.start_telegram()
     app.start_review()
     app.start_mail()
+    app.start_channels()
     server = ThreadingHTTPServer(('127.0.0.1', cfg.port), make_handler(app))
     log.info('pgah-shop on 127.0.0.1:%s open=%s methods=%s momo_endpoint=%s', cfg.port,
              cfg.accepting, ','.join(cfg.methods) or '-', cfg.momo_endpoint)

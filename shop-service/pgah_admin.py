@@ -496,6 +496,7 @@ class AdminMixin:
         badge = lambda n: f'<b>{n}</b>' if n else ''
         on = lambda name: ' class="on"' if name == active else ''
         base = html.escape(self.cfg.public_base)
+        channels = lambda cls: f'<a class="{cls}{" on" if active == "channels" else ""}" href="{ADMIN}/channels">{icon("store")}Sàn bán hàng</a>'
         settings = (f'<a{on("bank")} href="{ADMIN}/bank">{icon("bank")}Nhận tiền</a>'
                     f'<a{on("telegram")} href="{ADMIN}/telegram">{icon("telegram")}Telegram</a>')
         leave = f'<form class="{{}}" method="post" action="{ADMIN}/logout"><button>{icon("out")}Đăng xuất</button></form>'
@@ -506,10 +507,10 @@ class AdminMixin:
                 f'<div class="prime"><a{on("orders")} href="{ADMIN}">{icon("orders")}Đơn hàng{badge(orders_waiting)}</a>'
                 f'<a{on("users")} href="{ADMIN}/users">{icon("user")}Người dùng</a>'
                 f'<a{on("kol")} href="{ADMIN}/kol">{icon("kol")}KOL{badge(kol)}</a>'
-                f'<a{on("sales")} href="{ADMIN}/sales">{icon("sales")}Doanh thu</a>'
+                f'<a{on("sales")} href="{ADMIN}/sales">{icon("sales")}Doanh thu</a>{channels("wide-only")}'
                 f'<a href="{PREFIX.replace("shop", "zalo")}/admin">{icon("zalo")}Bot Zalo</a></div>'
                 f'<span class="group desk">Cài đặt</span><div class="desk">{settings}</div>{leave.format("out desk")}'
-                f'<details class="mob"><summary aria-label="Cài đặt và đăng xuất">{icon("menu", 22)}</summary><div>{settings}{leave.format("out")}</div></details></nav>'
+                f'<details class="mob"><summary aria-label="Cài đặt và đăng xuất">{icon("menu", 22)}</summary><div>{channels("")}{settings}{leave.format("out")}</div></details></nav>'
                 f'<main>{main}</main></div><script>{JS}</script></body></html>')
 
     def admin_orders_page(self, query):

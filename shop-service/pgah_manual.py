@@ -84,6 +84,10 @@ class ManualMixin:
             with self.store.connect() as db:
                 sent = db.execute("SELECT sent_at FROM mail_log WHERE code=? AND kind='paid'", (code,)).fetchone()['sent_at']
             message += f' Đã gửi mail đặt hàng tới {email}.' if sent else ' Chưa gửi được mail, hệ thống sẽ tự gửi lại.'
+        with self.store.connect() as db:
+            left = self.stock_left(db)
+        if left is not None and left < 0:
+            message += f' Lưu ý: đơn đã nhận nhiều hơn số hàng có {-left} bộ.'
         return code, message
 
     def admin_manual_page(self, form=None, errors=None):

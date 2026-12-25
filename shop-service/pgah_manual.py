@@ -4,9 +4,7 @@ A COD order has status 'cod' until the parcel is delivered. Delivery turns it in
 delivery time as paid_at, so revenue never counts money that GHTK has not collected yet.
 """
 import html
-import secrets
 
-import pgah_ghtk
 from pgah_admin import ADMIN, EMAIL_RE, LABEL_RE, bucket, money, now_iso
 from pgah_review import WARDS, plain
 
@@ -27,8 +25,8 @@ class ManualMixin:
             db.execute("UPDATE orders SET status='cod', paid_at=NULL, momo_pay_type=NULL WHERE code=?", (code,))
             self.store.event(db, code, 'cod_reopened')
 
-    def manual_order(self, form):
-        """Save a typed order. Returns (code, message), or (None, {field: error})."""
+    def manual_order(self, form, send=False):
+        """Save a typed order and, with `send`, create its shipment. Returns (code, message), or (None, {field: error})."""
         import pgah_shop as shop
         email = shop.clean(form.get('email'), 254)
         errors, o = shop.validate_order({**form, 'agree': '1'}, self.cfg)
@@ -75,11 +73,15 @@ class ManualMixin:
             if label:
                 self._set_label(db, code, label, status, fee, collect, 'ghtk_linked')
             if mail:
-                self.mail_queue(db, code, 'paid')
+                self.mail_queue(db, code, 'paid', 60)       # sent below; the wait is for a service that stops in between
                 db.execute('UPDATE orders SET ship_mailed=ship_label WHERE code=?', (code,))     # the order mail has it
         self.telegram_wake.set()
         message = f'Đã lưu đơn {code}' + (f', gắn vận đơn {label}' if label else '') + '.'
+        if send and not label:
+            message += ' ' + self.ship_create(code)[1]
         if mail:
+            with self.store.connect() as db:
+                db.execute("UPDATE mail_log SET next_at=0 WHERE code=? AND kind='paid' AND sent_at IS NULL", (code,))
             self.mail_once(code)
             with self.store.connect() as db:
                 sent = db.execute("SELECT sent_at FROM mail_log WHERE code=? AND kind='paid'", (code,)).fetchone()['sent_at']
@@ -109,37 +111,46 @@ class ManualMixin:
         chosen = f['province'] if f['province'] in places else ''
         province = ('<select id="n-province" name="province" required><option value="">Chọn</option>' + ''.join(
             f'<option{" selected" if p == chosen else ""}>{e(p)}</option>' for p in places) + '</select>')
-        pay = ''.join(f'<label class="check"><input type="radio" name="pay" value="{v}"{" checked" if (f["pay"] == "bank") == (v == "bank") else ""}>'
-                      f'<span>{t}</span></label>' for v, t in (('cod', 'Thu khi nhận hàng (COD)'), ('bank', 'Khách đã chuyển khoản')))
+        pay = ''.join(f'<label><input type="radio" name="pay" value="{v}"{" checked" if (f["pay"] == "bank") == (v == "bank") else ""}>{t}</label>'
+                      for v, t in (('cod', 'Thu COD'), ('bank', 'Đã chuyển khoản')))
         force = ('<label class="check"><input type="checkbox" name="force" value="1"><span>Gắn dù GHTK ghi khác</span></label>'
                  if 'label' in errors else '')
-        main = ('<header><div><h1>Thêm đơn</h1><p>Dùng cho đơn khách đặt qua Zalo hoặc điện thoại.</p></div>'
-                f'<a class="btn soft" href="{ADMIN}">Về danh sách đơn</a></header>'
+        ready = self.cfg.ghtk_ready
+        t = self.totals(1)
+        more = {'label', 'note'} & (set(errors) | {k for k in ('label', 'note') if f[k]})
+        main = ('<header><div><h1>Thêm đơn</h1><p>Dán tin nhắn Zalo của khách, hệ thống tự điền.</p></div></header>'
                 + ('<div class="msg note" role="alert">' + e(errors.get('code') or 'Chưa lưu đơn. Xem lại ô có dòng chữ đỏ.') + '</div>' if errors else '')
-                + f'<form class="card new" method="post" action="{ADMIN}/new"><input type="hidden" name="code" value="{e(f["code"])}">'
-                '<h2>Người nhận</h2><div class="grid">'
-                + field('name', 'Họ tên') + field('phone', 'Số điện thoại')
+                + f'<form class="new" method="post" action="{ADMIN}/new" data-price="{self.cfg.price}" data-ship="{t["shipping_fee"] or 0}"><input type="hidden" name="code" value="{e(f["code"])}">'
+                '<section class="card"><div class="grid"><div class="f-note"><label for="n-paste">Tin nhắn của khách</label>'
+                '<textarea id="n-paste" maxlength="2000" rows="4" autocomplete="off" placeholder="Tên, số điện thoại, email, địa chỉ, số bộ"></textarea></div>'
+                + field('name', 'Người nhận') + field('phone', 'Số điện thoại')
                 + field('email', 'Email', hint='Để trống nếu khách không có') + field('address', 'Số nhà, đường, khóm/ấp')
-                + field('ward', 'Phường/Xã') + field('province', 'Tỉnh/Thành phố', province)
-                + '</div><h2>Đơn hàng</h2><div class="grid">'
-                + field('qty', 'Số bộ', hint=f'{money(self.cfg.price)} một bộ, đã gồm VAT')
-                + f'<fieldset><legend>Thanh toán</legend>{pay}</fieldset>'
-                + field('label', 'Mã vận đơn GHTK (nếu đã tạo)', hint='Để trống nếu chưa gửi hàng, tạo vận đơn sau ở mục Cần gửi') + field('note', 'Ghi chú')
-                + f'</div>{force}'
+                + field('ward', 'Phường/Xã') + field('province', 'Tỉnh/Thành phố', province) + '</div></section>'
+                f'<section class="card"><h2>Đơn hàng</h2><div class="bar"><div><label for="n-qty">Số bộ ELM327</label><small>{money(self.cfg.price)} một bộ, đã gồm VAT</small></div>'
+                f'<div class="step"><button type="button" data-d="-1" aria-label="Bớt một bộ">−</button><input id="n-qty" name="qty" value="{e(f["qty"])}"{EXTRA["qty"]}>'
+                '<button type="button" data-d="1" aria-label="Thêm một bộ">+</button></div></div>'
+                + (f'<small class="bad" role="alert">{e(errors["qty"])}</small>' if 'qty' in errors else '')
+                + f'<fieldset class="seg" aria-label="Thanh toán">{pay}</fieldset>'
+                '<dl class="sum"><dt id="n-what">Khách trả</dt><dd><b id="n-sum"></b></dd>' + ('<dt>Phí GHTK, shop trả</dt><dd id="n-fee">Xem khi gửi hàng</dd>' if ready else '') + '</dl>'
                 + (f'<label class="check"><input type="checkbox" name="mail" value="1"{" checked" if f["mail"] == "1" else ""}>'
                    '<span>Gửi mail đặt hàng cho khách</span></label>' if self.mail_ready else '')
-                + '<button class="main">Lưu đơn</button><small>Tiền COD chỉ tính vào doanh thu khi GHTK báo đã giao.</small></form>')
-        return self._shell('Thêm đơn', f'<div class="narrow">{main}</div>', 0)
+                + f'<details{" open" if more else ""}><summary>Ghi chú, vận đơn đã tạo sẵn</summary><div class="links">'
+                + field('note', 'Ghi chú cho bưu tá') + field('label', 'Mã vận đơn GHTK đã tạo', hint='Chỉ điền khi đã đăng đơn này trên GHTK') + force + '</div></details>'
+                # Enter in a field presses the first button of the form, so that one must not cost anything.
+                + ('<div class="save"><button class="soft">Chỉ lưu, gửi sau</button><button name="send" value="1">Lưu và gửi GHTK</button></div>'
+                   '<small>Gửi GHTK là đăng đơn thật, shop trả phí.</small>' if ready else '<div class="save"><button>Lưu đơn</button></div>')
+                + '</section></form>')
+        return self._shell('Thêm đơn', main, '')
 
     def admin_manual_save(self, form):
         """Returns (address to open, None) or (None, page with the errors)."""
         from urllib.parse import urlencode
-        code, result = self.manual_order(form)
+        code, result = self.manual_order(form, form.get('send') == '1')
         if code is None:
             return None, self.admin_manual_page(form, result)
         return f'{ADMIN}?' + urlencode({'tab': bucket(self.order_row(code)), 'open': code, 'msg': result}), None
 
 
 EXTRA = {'name': ' required autocomplete="off"', 'phone': ' required type="tel" autocomplete="off"', 'email': ' type="email" autocomplete="off"',
-         'address': ' required', 'ward': ' required placeholder="Phường Hải Châu"',
+         'address': ' required', 'ward': ' required',
          'qty': f' type="number" min="1" max="{MAX_QTY}" required', 'label': ' autocomplete="off"'}

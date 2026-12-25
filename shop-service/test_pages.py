@@ -17,7 +17,7 @@ class PagesTests(test_ghtk.GhtkTests):
                 o = {k: v for k, v in o.items() if k in known}
                 db.execute(f'INSERT INTO orders({",".join(o)}) VALUES({",".join("?" * len(o))})', tuple(o.values()))
                 db.execute("INSERT INTO kols(created_at,name,phone,email,status,source,token) VALUES(?,?,?,?,'pending','web',?)", (now_iso(), f'KOL {i}', f'09{i:08d}', f'k{i}@example.com', f't{i}'))
-    def codes(self, **q): return re.findall(r'<td><a href="[^"]*">(PG\d+)</a>', self.app.admin_orders_page({'tab': 'done', **q}))
+    def codes(self, **q): return re.findall(r'<small class="code">(PG\d+),', self.app.admin_orders_page({'tab': 'done', **q}))
     def test_every_order_is_on_exactly_one_page(self):
         self.fill(230); seen = [c for n in range(1, 11) for c in self.codes(page=str(n))]
         self.assertEqual(len(seen), 230); self.assertEqual(len(set(seen)), 230); self.assertEqual(self.codes(page='99'), self.codes(page='10')); self.assertEqual(self.codes(page='x'), self.codes())

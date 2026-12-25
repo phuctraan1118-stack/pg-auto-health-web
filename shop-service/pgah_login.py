@@ -17,6 +17,7 @@ import time
 from urllib.parse import quote
 
 from pgah_admin import ADMIN
+from pgah_ui import FONT_CSS
 
 log = logging.getLogger('pgah-shop.login')
 LOGIN = ADMIN + '/login'
@@ -33,14 +34,14 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
 );
 """
 
-CSS = """*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#07131d;color:#0d1b24;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:grid;place-items:center;padding:24px 16px}
+CSS = FONT_CSS + """*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#0b1c33;color:#0d1f33;font:16px/1.5 "Be Vietnam Pro",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:grid;place-items:center;padding:24px 16px}
 main{width:100%;max-width:400px;display:grid;gap:22px}img{display:block;width:210px;height:auto;margin:0 auto}
-.box{background:#fff;border-radius:18px;padding:30px 28px;display:grid;gap:18px}form{display:grid;gap:8px}h1{margin:0 0 6px;font-size:24px;line-height:1.25;letter-spacing:-.02em}p{margin:0;color:#52616b;font-size:15px}
+.box{background:#fff;border-radius:18px;padding:30px 28px;display:grid;gap:18px}form{display:grid;gap:8px}h1{margin:0 0 6px;font-size:24px;line-height:1.25;letter-spacing:-.02em}p{margin:0;color:#51606f;font-size:15px}
 label{font-weight:600;font-size:14px}.pw{position:relative}.pw input,.code{width:100%;height:50px;border:1px solid #8a9aa4;border-radius:12px;padding:0 14px;font:inherit;background:#fff;color:inherit}.pw input{padding-right:74px}
-.code{font-size:24px;letter-spacing:.35em;text-align:center;font-variant-numeric:tabular-nums}.pw button{position:absolute;right:4px;top:4px;height:42px;border:0;border-radius:9px;background:none;color:#0b6b50;font:600 14px system-ui,sans-serif;padding:0 12px;cursor:pointer}
-input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid #35e0b0;outline-offset:2px}.keep{display:flex;gap:10px;align-items:center;font-weight:400;font-size:15px;min-height:44px}.keep input{width:20px;height:20px;margin:0;flex:none;accent-color:#0b6b50}
-.go{height:50px;margin-top:6px;border:0;border-radius:12px;background:#0b6b50;color:#fff;font:600 16px system-ui,sans-serif;cursor:pointer}.go:hover{background:#095a43}.err{background:#fdeae2;color:#8a2c06;border-radius:12px;padding:10px 14px;font-weight:500}
-.again{color:#0b6b50}.foot{text-align:center}.foot a{color:#dbe6ec;font-size:14px}"""
+.code{font-size:24px;letter-spacing:.35em;text-align:center;font-variant-numeric:tabular-nums}.pw button{position:absolute;right:4px;top:4px;height:42px;border:0;border-radius:9px;background:none;color:#00776f;font:600 14px "Be Vietnam Pro",system-ui,sans-serif;padding:0 12px;cursor:pointer}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid #4fe3c8;outline-offset:2px}.keep{display:flex;gap:10px;align-items:center;font-weight:400;font-size:15px;min-height:44px}.keep input{width:20px;height:20px;margin:0;flex:none;accent-color:#00776f}
+.go{height:50px;margin-top:6px;border:0;border-radius:12px;background:#00776f;color:#fff;font:600 16px "Be Vietnam Pro",system-ui,sans-serif;cursor:pointer}.go:hover{background:#005f59}.err{background:#fdeae2;color:#8a2c06;border-radius:12px;padding:10px 14px;font-weight:500}
+.again{color:#00776f}.foot{text-align:center}.foot a{color:#dbe6ec;font-size:14px}"""
 
 JS = """const b=document.querySelector('.pw button'),i=document.querySelector('.pw input');
 if(b){b.hidden=false;b.onclick=()=>{const s=i.type==='password';i.type=s?'text':'password';b.textContent=s?'Ẩn':'Hiện';b.setAttribute('aria-pressed',s);i.focus()}}

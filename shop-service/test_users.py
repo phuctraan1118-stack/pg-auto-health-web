@@ -53,7 +53,7 @@ class UsersTests(test_login.LoginTests):
     def test_page(self):
         self.sign_in(); st, body, _ = self.call('/admin/users?open=u1&page=1&q=kh%C3%A1ch')
         self.assertEqual(st, 200)
-        for text in ('120 người dùng app', 'Khách &lt;b&gt;1&lt;/b&gt;', 'Dùng thử', '1,2 MB', 'Cần kiểm tra', '449.000đ, gói 12 tháng', 'Tặng 30 ngày PRO', '1 trên 3', '1 đến 25 trong 120 người', 'tel:0900000001'): self.assertIn(text, body)
+        for text in ('Người dùng có “khách”', 'Khách &lt;b&gt;1&lt;/b&gt;', 'Dùng thử', '1,2 MB', 'Cần kiểm tra', '449.000đ, gói 12 tháng', 'Tặng 30 ngày PRO', '1 trên 3', '1 đến 25 trong 120 người', 'tel:0900000001'): self.assertIn(text, body)
         self.assertNotIn('Khách <b>', body); self.assertNotIn(KEY, body); self.assertIn('q=kh%C3%A1ch', self.api.seen[0][0])
         self.call('/admin/users?open=' + urllib.parse.quote('../x?y', safe='')); self.assertEqual(self.api.seen[-1][0], '/v1/admin/users/..%2Fx%3Fy')
     def test_paging(self):

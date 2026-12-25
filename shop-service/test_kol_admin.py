@@ -48,8 +48,8 @@ class KolAdminTests(unittest.TestCase):
         self.order(2, 0, 'done', done=0, fee=30000); self.order(1, 2, kol=None); self.order(1, 1, 'returned', fee=20000); self.order(5, 40, kol=None)
         page = self.app.admin_sales_page({})
         rest = 1012100 - round(663100 / 11) - round(349000 / 11) - 50000 - 99465
-        for want in ('Thu 1.012.100đ từ 3 bộ', '−50.000đ', '−99.465đ', shop.money(rest), 'Không tính 1 đơn'): self.assertIn(want, page)
-        self.assertIn('từ 8 bộ', self.app.admin_sales_page({'from': str(NOW.date() - timedelta(days=90)), 'to': str(NOW.date())}))
+        for want in ('1.012.100đ', '3 bộ trong 2 đơn', '−50.000đ', '−99.465đ', shop.money(rest), 'Không tính 1 đơn'): self.assertIn(want, page)
+        self.assertIn('8 bộ trong', self.app.admin_sales_page({'from': str(NOW.date() - timedelta(days=90)), 'to': str(NOW.date())}))
         self.app.admin_sales_page({'from': 'x', 'to': '<'}); self.app.admin_sales_page({'range': 'last'})
         name, data = self.app.sales_xlsx({}); self.assertTrue(name.endswith('.xlsx')); z = zipfile.ZipFile(io.BytesIO(data)); self.assertIsNone(z.testzip())
         s1, s2 = (z.read(f'xl/worksheets/sheet{i}.xml').decode() for i in (1, 2)); self.assertIn('<f>SUM(D2:D3)</f><v>1012100</v>', s1); self.assertIn('Trả hàng', s2); self.assertNotIn('PG00000003', s1)

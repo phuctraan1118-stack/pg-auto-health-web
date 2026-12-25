@@ -379,8 +379,8 @@ class ChannelsMixin:
             out.append(f'<div class="msg" role="status">{e(msg)}</div>')
         if left is not None and left < 0:
             out.append(f'<div class="msg note" role="alert">Đã nhận đơn nhiều hơn số hàng có {-left} bộ. Nhập thêm hàng hoặc báo khách.</div>')
-        out.append('<div class="chan">' + self._stock_card(count, left, taken, waiting) + self._tiktok_card(sync, rows, left) + self._shopee_card() + '</div>')
-        return self._shell('Sàn bán hàng', ''.join(out), 0, 'channels')
+        out.append('<div class="chan">' + self._tiktok_card(sync, rows, left) + '<div>' + self._stock_card(count, left, taken, waiting) + self._shopee_card() + '</div></div>')
+        return self._shell('Sàn bán hàng', ''.join(out), 'channels')
 
     @staticmethod
     def _form(action, button, inner='', cls='soft', confirm=''):
@@ -391,12 +391,12 @@ class ChannelsMixin:
         field = ('<label for="n">Số bộ còn bán được</label><div class="set"><input id="n" name="n" inputmode="numeric" autocomplete="off" required'
                  f' placeholder="Ví dụ 50"></div><small>Đếm hàng trong kho rồi trừ các đơn đã nhận mà chưa gửi. Riêng đơn web và đơn nhập tay đang có {waiting} bộ chưa gửi.</small>')
         if count is None:
-            return ('<section class="card"><h2>Tồn kho chung</h2><p>Chưa đếm tồn kho, website đang nhận đơn không giới hạn số bộ.</p>'
+            return ('<section class="navy"><h2>Tồn kho chung</h2><p>Chưa đếm tồn kho, website đang nhận đơn không giới hạn số bộ.</p>'
                     + self._form('stock', 'Bắt đầu đếm', field, 'main') + '</section>')
         since = when(datetime.fromtimestamp(count['at'], VN).isoformat())
-        return ('<section class="card"><h2>Tồn kho chung</h2>'
-                f'<p class="big"><b>{max(left, 0)}</b> bộ còn bán được</p>'
-                f'<dl class="box"><dt>Đã đếm {html.escape(since)}</dt><dd>{count["n"]} bộ</dd><dt>Đơn web và đơn nhập tay</dt><dd>{-taken["web"]:+d}</dd>'
+        return ('<section class="navy"><small>Tồn kho chung, còn bán được</small>'
+                f'<p class="huge">{max(left, 0)} bộ</p>'
+                f'<dl><dt>Đã đếm {html.escape(since)}</dt><dd>{count["n"]} bộ</dd><dt>Đơn web và đơn nhập tay</dt><dd>{-taken["web"]:+d}</dd>'
                 f'<dt>Đơn TikTok</dt><dd>{-taken["tiktok"]:+d}</dd></dl>'
                 + ('' if left > 0 else '<p class="bad">Website đang ngừng nhận đơn vì hết hàng.</p>')
                 + '<small>Đơn hủy tự cộng lại. Đơn khách trả hàng không tự cộng, vì hàng có thể lỗi.</small>'
@@ -413,8 +413,8 @@ class ChannelsMixin:
         if not self.tiktok.ready:
             return (head + '<p>Đã có khóa ứng dụng. Bấm nút dưới, đăng nhập tài khoản người bán rồi đồng ý trên trang TikTok.</p>'
                     + self._form('connect', 'Nối TikTok Shop', cls='main') + '</section>')
-        out = [head, f'<div class="bar"><p>Cửa hàng {e(self.tiktok.shop_name)}<small>'
-               + (f'Cập nhật {e(when(sync["at"]))}, tự cập nhật mỗi {SYNC_SECONDS // 60} phút' if sync else 'Chưa cập nhật lần nào') + '</small></p>'
+        out = ['<section class="card rows"><div class="bar"><div><h2>TikTok Shop</h2><small>' + e(self.tiktok.shop_name) + '. '
+               + (f'Cập nhật {e(when(sync["at"]))}, tự cập nhật mỗi {SYNC_SECONDS // 60} phút' if sync else 'Chưa cập nhật lần nào') + '</small></div>'
                + self._form('sync', 'Cập nhật ngay') + '</div>']
         if sync.get('error'):
             out.append(f'<div class="msg note" role="alert">{e(sync["error"])}</div>')
@@ -431,10 +431,9 @@ class ChannelsMixin:
         price = money(r['price']) if r['price'] is not None else 'chưa rõ'
         qty = f'{r["qty"]} bộ' if r['qty'] is not None else 'chưa rõ'
         image = f'<img src="{e(r["image"])}" width="64" height="64" alt="" loading="lazy" referrerpolicy="no-referrer">' if r['image'] else f'<span class="noimg">{icon("orders", 26)}</span>'
-        out = [f'<article class="sku"><div class="top2">{image}<div><h3>{e(r["title"])}</h3><small>{e(r["seller_sku"] or "Chưa có mã SKU")}</small></div>'
-               f'<span class="tag {tone}">{e(text)}</span></div>'
-               f'<dl class="box"><dt>Giá trên TikTok</dt><dd>{price}</dd><dt>Tồn kho trên TikTok</dt><dd>{qty}'
-               + (f'<small>{r["held"]} bộ trong đơn chưa xong</small>' if r['held'] else '') + '</dd></dl>']
+        out = [f'<article class="sku"><div class="line">{image}<div><h3>{e(r["title"])}</h3><small>{price}{", mã " + e(r["seller_sku"]) if r["seller_sku"] else ""}</small></div>'
+               f'<div><small>Trên TikTok còn</small><b>{qty}</b>' + (f'<small>{r["held"]} bộ trong đơn chưa xong</small>' if r['held'] else '')
+               + f'</div><span class="tag {tone}">{e(text)}</span></div>']
         if r['reason']:
             out.append(f'<div class="msg note">TikTok ghi: {e(r["reason"])}</div>')
         if r['note']:
@@ -447,7 +446,7 @@ class ChannelsMixin:
             out.append(self._form('link', 'Dùng tồn kho chung', hidden + '<input type="hidden" name="on" value="1">'
                                   '<small>Chỉ bật khi đây cũng là bộ đang bán trên website.</small>', 'main',
                                   f'TikTok sẽ đổi tồn kho từ {qty} thành {max(left, 0)} bộ. Tiếp tục?'))
-        out.append('<div class="folds">')
+        out.append('<details><summary>Đổi giá, tồn kho, tắt bán</summary><div class="folds">')
         if r['status'] == 'ACTIVATE':
             out.append('<details><summary>Đổi giá</summary>' + self._form('price', 'Gửi giá lên TikTok', hidden + (
                 f'<label for="p{uid}">Giá mới (đồng)</label><input id="p{uid}" name="price" inputmode="numeric" autocomplete="off" required value="{r["price"] or ""}">'
@@ -465,7 +464,7 @@ class ChannelsMixin:
                 f'<input type="hidden" name="on" value="{int(on)}"><small>'
                 + ('TikTok duyệt lại rồi mới hiện cho khách.' if on else 'Khách không thấy sản phẩm nữa. Khi bật lại, TikTok phải duyệt lại.') + '</small>'),
                 confirm='' if on else 'Tắt bán sản phẩm này trên TikTok?') + '</details>')
-        out.append('</div></article>')
+        out.append('</div></details></article>')
         return ''.join(out)
 
     @staticmethod

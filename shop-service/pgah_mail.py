@@ -62,6 +62,8 @@ class MailMixin:
             if not db.execute("UPDATE orders SET ship_mailed=ship_label WHERE code=? AND ship_label IS NOT NULL"
                               " AND COALESCE(email,'')<>'' AND COALESCE(ship_mailed,'')<>ship_label", (code,)).rowcount:
                 return
+            if db.execute("SELECT 1 FROM mail_log WHERE code=? AND kind='paid' AND tries=0 AND sent_at IS NULL AND next_at IS NOT NULL", (code,)).fetchone():
+                return                      # the order mail has not left yet and will hold the tracking code
             self.mail_queue(db, code, 'shipped')
         threading.Thread(target=self.mail_once, args=(code,), daemon=True).start()
 

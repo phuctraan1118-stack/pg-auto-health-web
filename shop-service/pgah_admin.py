@@ -4,7 +4,6 @@ Mixed into pgah_shop.App. Pages are server-rendered and work without JavaScript.
 Anything that costs money or changes a shipment is a POST the owner confirms.
 """
 import html
-import json
 import logging
 import re
 import threading
@@ -18,7 +17,7 @@ import pgah_email
 import pgah_ghtk
 import pgah_pages
 from pgah_icons import icon
-from pgah_ui import CSS, LOGO
+from pgah_ui import CSS, JS, LOGO
 from pgah_ghtk import GhtkError, GhtkUnknown
 
 VN = timezone(timedelta(hours=7))
@@ -41,10 +40,11 @@ SHIP_COLUMNS = {
     'ship_fee': 'INTEGER', 'ship_weight': 'INTEGER', 'ship_created_at': 'TEXT',
     'ship_attempt': 'INTEGER NOT NULL DEFAULT 0', 'ship_mailed': 'TEXT',
     'ship_cod': 'INTEGER',     # what the courier collects from the buyer
+    'ship_seen': 'TEXT',       # ship_status_at of the delivery problem the owner has dealt with
 }
-TABS = (('ship', 'Cần gửi'), ('label', 'Chờ lấy hàng'), ('moving', 'Đang giao'),
-        ('trouble', 'Cần xử lý'), ('unpaid', 'Chờ thanh toán'))
-MORE_TABS = (('done', 'Đã giao'), ('closed', 'Hủy hoặc hoàn'), ('dropped', 'Khách bỏ dở'))
+TABS = (('todo', 'Cần xử lý', ('trouble', 'ship')), ('run', 'Đang giao', ('label', 'moving')), ('done', 'Đã giao', ('done',)),
+        ('unpaid', 'Chưa thanh toán', ('unpaid',)), ('closed', 'Hủy, hoàn, bỏ dở', ('closed', 'dropped')))
+TAB_OF = {b: tab for tab, _, buckets in TABS for b in buckets}       # links and redirects name the bucket
 FULFILMENT_VI = {'new': 'Chưa gửi', 'shipped': 'Đang giao', 'done': 'Đã giao',
                  'cancelled': 'Đã hủy', 'returned': 'Đã hoàn hàng'}
 PAY_VI = {'pending': 'Chờ thanh toán', 'paid': 'Đã thanh toán', 'cod': 'Thu khi nhận hàng', 'failed': 'Thanh toán lỗi',
@@ -86,7 +86,8 @@ def bucket(r):
         return 'closed'
     if r['ship_label']:
         s = r['ship_status']
-        if s in pgah_ghtk.FAILED or (s == 10 and (r['ship_reason_code'] or '') in pgah_ghtk.ACTION_REASONS):
+        if s in pgah_ghtk.FAILED or (s == 10 and (r['ship_reason_code'] or '') in pgah_ghtk.ACTION_REASONS
+                                     and r['ship_seen'] != (r['ship_status_at'] or '-')):
             return 'trouble'
         if s in pgah_ghtk.MOVING or s in pgah_ghtk.DELIVERED or r['fulfilment'] == 'shipped':
             return 'moving'
@@ -113,6 +114,23 @@ def same_phone(theirs, ours):
 def same_name(theirs, ours):
     clean = lambda text: ' '.join(unicodedata.normalize('NFC', str(text or '')).casefold().split())
     return bool(clean(theirs)) and clean(theirs) == clean(ours)
+
+
+def order_matches(r, q):
+    digits = PHONE_DIGITS.sub('', q)
+    return plain(q) in plain(f'{r["code"]} {r["name"]} {r["ship_label"] or ""}') or (len(digits) >= 4 and digits in r['phone'])
+
+
+def plain(text):
+    """Lower case without accents, for searching."""
+    text = unicodedata.normalize('NFD', str(text or '').casefold().replace('đ', 'd'))
+    return ' '.join(''.join(ch for ch in text if not unicodedata.combining(ch)).split())
+
+
+def paid_text(r):
+    if r['status'] == 'paid':
+        return {'bank': 'Chuyển khoản', 'momo': 'MoMo', 'cod': 'COD đã thu'}.get(r['method'], r['method'])
+    return 'COD chưa thu' if r['status'] == 'cod' else 'Chưa trả tiền'
 
 
 class AdminMixin:
@@ -164,6 +182,21 @@ class AdminMixin:
                 self.fee_cache[key] = (time.time(), fee)
         changed = any(sent[k] != (r[k] or '') for k in ('phone', 'address', 'ward', 'province'))
         return fee, '', f'{sent["phone"]}, {pgah_email.address(sent)}' if changed else ''
+
+    def fee_known(self, r):
+        """The fee GHTK gave in the last ten minutes, or None. Never asks GHTK."""
+        sent = pgah_ghtk.clean_order(r)
+        with self.lock:
+            hit = self.fee_cache.get((r['code'], self.parcel_weight(r), sent['address'], sent['ward'], sent['province']))
+        return hit[1] if hit and time.time() - hit[0] < 600 else None
+
+    def fee_text(self, rows):
+        """Shipping fee of the orders for a list; the page's script asks for what is not known yet."""
+        known = [self.fee_known(r) for r in rows]
+        if None in known:
+            return f'<small data-fee="{" ".join(html.escape(r["code"]) for r in rows)}">&nbsp;</small>'
+        one = f' data-got="{html.escape(rows[0]["code"])} {known[0]}"' if len(rows) == 1 else ''      # for the total of picked orders
+        return f'<small{one}>{"Tổng phí GHTK" if len(rows) > 1 else "Phí gửi"} {money(sum(known))}</small>'
 
     def ship_create(self, code, weight=None):
         """Create one GHTK shipment. Returns (ok, message). Safe to repeat: the claim stops a
@@ -460,12 +493,23 @@ class AdminMixin:
                     'cancel': lambda: self.ship_cancel(code), 'again': lambda: self.ship_again(code),
                     'refresh': lambda: self.ship_refresh(code), 'address': lambda: self.edit_address(code, form),
                     'approve': lambda: self.address_approve(code, form.get('mark'), form.get('choice')),
-                    'mail': lambda: self.mail_again(code, form.get('kind'), form.get('email'))}
+                    'mail': lambda: self.mail_again(code, form.get('kind'), form.get('email')),
+                    'seen': lambda: self.trouble_seen(code)}
         if action not in handlers:
             return 'Thao tác không hợp lệ.', 'ship', ''
         _, message = handlers[action]()
         r = self.order_row(code)
         return message, bucket(r) if r else 'ship', code if r else ''
+
+    def trouble_seen(self, code):
+        """The owner has dealt with a delayed delivery; GHTK's next report about it asks again."""
+        r = self.order_row(code)
+        if r is None or bucket(r) != 'trouble' or r['ship_status'] != 10:
+            return False, 'Đơn này không còn chờ xử lý.'
+        with self.store.connect() as db:
+            db.execute("UPDATE orders SET ship_seen=COALESCE(ship_status_at,'-') WHERE code=?", (code,))
+            self.store.event(db, code, 'trouble_seen')
+        return True, f'{code}: đã xử lý, chờ GHTK giao lại.'
 
     def admin_set_fulfilment(self, code, value):
         r = self.order_row(code)
@@ -490,28 +534,38 @@ class AdminMixin:
             return None, 'GHTK chưa trả lời, thử lại sau.'
 
     # ------------------------------------------------------------ pages
-    def _shell(self, title, main, orders_waiting, active='orders'):
-        with self.store.connect() as db:
-            kol = db.execute("SELECT COUNT(*) FROM kols WHERE status='pending'").fetchone()[0]
-        badge = lambda n: f'<b>{n}</b>' if n else ''
-        on = lambda name: ' class="on"' if name == active else ''
+    def _shell(self, title, main, active='orders', q=''):
         base = html.escape(self.cfg.public_base)
-        channels = lambda cls: f'<a class="{cls}{" on" if active == "channels" else ""}" href="{ADMIN}/channels">{icon("store")}Sàn bán hàng</a>'
-        settings = (f'<a{on("bank")} href="{ADMIN}/bank">{icon("bank")}Nhận tiền</a>'
-                    f'<a{on("telegram")} href="{ADMIN}/telegram">{icon("telegram")}Telegram</a>')
-        leave = f'<form class="{{}}" method="post" action="{ADMIN}/logout"><button>{icon("out")}Đăng xuất</button></form>'
+        work = self.work()
+        todo = len(self.tasks(work))
+        orders = len(work['ship']) + len(work['locked']) + len(work['trouble'])
+        kol = len(work['kol'])
+        pages = {'home': (ADMIN, 'home', 'Hôm nay', todo), 'orders': (f'{ADMIN}?tab=todo', 'orders', 'Đơn hàng', orders),
+                 'users': (f'{ADMIN}/users', 'user', 'Người dùng app', 0), 'kol': (f'{ADMIN}/kol', 'kol', 'KOL', kol),
+                 'sales': (f'{ADMIN}/sales', 'sales', 'Doanh thu', 0), 'channels': (f'{ADMIN}/channels', 'store', 'Sàn bán hàng', 0),
+                 'links': (f'{ADMIN}/settings', 'plug', 'Kết nối', 0)}
+
+        def item(key):
+            href, pic, text, n = pages[key]
+            return f'<a class="nv{" on" if key == active else ""}" href="{href}">{icon(pic, 20)}{text}{f"<b>{n}</b>" if n else ""}</a>'
+
+        def tab(key, text, n=0):
+            return f'<a{" class=on" if key == active else ""} href="{pages[key][0]}">{icon(pages[key][1], 22)}{text}{f"<em>{n}</em>" if n else ""}</a>'
+        leave = f'<form method="post" action="{ADMIN}/logout"><button class="nv">{icon("out", 20)}Đăng xuất</button></form>'
+        logo = f'<img src="{base}{LOGO}" width="38" height="38" alt="{{}}">'
+        rest = ('kol', 'sales', 'channels', 'links')
         return ('<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="robots" content="noindex">'
                 '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
-                f'<link rel="icon" href="{base}{LOGO}"><title>{html.escape(title)}</title><style>{CSS}</style></head><body><div class="app"><nav>'
-                f'<div class="brand"><img src="{base}{LOGO}" width="34" height="34" alt=""><div>PG Auto Health<small>Quản trị</small></div></div>'
-                f'<div class="prime"><a{on("orders")} href="{ADMIN}">{icon("orders")}Đơn hàng{badge(orders_waiting)}</a>'
-                f'<a{on("users")} href="{ADMIN}/users">{icon("user")}Người dùng</a>'
-                f'<a{on("kol")} href="{ADMIN}/kol">{icon("kol")}KOL{badge(kol)}</a>'
-                f'<a{on("sales")} href="{ADMIN}/sales">{icon("sales")}Doanh thu</a>{channels("wide-only")}'
-                f'<a href="{PREFIX.replace("shop", "zalo")}/admin">{icon("zalo")}Bot Zalo</a></div>'
-                f'<span class="group desk">Cài đặt</span><div class="desk">{settings}</div>{leave.format("out desk")}'
-                f'<details class="mob"><summary aria-label="Cài đặt và đăng xuất">{icon("menu", 22)}</summary><div>{channels("")}{settings}{leave.format("out")}</div></details></nav>'
-                f'<main>{main}</main></div><script>{JS}</script></body></html>')
+                f'<link rel="icon" href="{base}{LOGO}"><title>{html.escape(title)}</title><style>{CSS}</style></head><body><div class="app">'
+                f'<nav class="side" aria-label="Menu chính"><a class="brand" href="{ADMIN}">{logo.format("")}<span>PG Auto Health<small>Quản trị shop</small></span></a>'
+                f'{"".join(map(item, pages))}{leave}</nav>'
+                f'<div class="top"><a href="{ADMIN}">{logo.format("Hôm nay")}</a><form class="find" method="get" action="{ADMIN}/search" role="search">{icon("search", 20)}'
+                f'<label for="q">Tìm đơn, người dùng, KOL</label><input id="q" name="q" type="search" autocomplete="off" value="{html.escape(q)}" placeholder="Tìm đơn, người dùng, KOL">'
+                f'<div class="res" hidden></div></form><a class="btn" href="{ADMIN}/new">{icon("plus", 20)}Thêm đơn</a></div>'
+                f'<main>{main}</main></div><nav class="mb" aria-label="Menu điện thoại">{tab("home", "Hôm nay", todo)}{tab("orders", "Đơn hàng", orders)}'
+                f'<a class="plus" href="{ADMIN}/new" aria-label="Thêm đơn"><span>{icon("plus", 26)}</span></a>{tab("users", "Người dùng")}'
+                f'<details><summary{" class=on" if active in rest else ""}>{icon("menu", 22)}Thêm{f"<em>{kol}</em>" if kol else ""}</summary><div>{"".join(map(item, rest))}{leave}</div></details></nav>'
+                f'<script>{JS}</script></body></html>')
 
     def admin_orders_page(self, query):
         with self.store.connect() as db:
@@ -519,59 +573,36 @@ class AdminMixin:
         groups = {}
         for r in rows:
             groups.setdefault(bucket(r), []).append(r)
-        count = lambda k: len(groups.get(k, ()))
-        known = [k for k, _ in TABS + MORE_TABS]
+        lists = {tab: [r for b in buckets for r in groups.get(b, ())] for tab, _, buckets in TABS}
         q = (query.get('q') or '').strip()[:80]
-        tab = query.get('tab') if query.get('tab') in known else 'ship'
-        if q:
-            needle, digits = q.lower(), PHONE_DIGITS.sub('', q)
-            shown = [r for r in rows if needle in f'{r["code"]} {r["name"]} {r["ship_label"] or ""}'.lower()
-                     or (len(digits) >= 4 and digits in r['phone'])]
-        else:
-            shown = groups.get(tab, [])
+        tab = TAB_OF.get(query.get('tab'), query.get('tab'))
         opened = self.order_row(query.get('open', ''))
+        if tab not in lists:
+            tab = TAB_OF[bucket(opened)] if opened is not None else 'todo'
+        shown = [r for r in rows if order_matches(r, q)] if q else lists[tab]
         total = len(shown)
         shown, page = pgah_pages.cut(shown, query, opened is not None and (lambda r: r['code'] == opened['code']))
         where = {'q': q} if q else {'tab': tab}
-        need = count('ship')
         e = html.escape
-        head = f'Có {need} đơn cần gửi' if need else 'Không còn đơn nào cần gửi'
-        out = [f'<header><div><h1>{head}</h1><p>{self._subtitle()}</p></div>'
-               f'<form class="find" method="get" action="{ADMIN}">{icon("search")}<label for="q">Tìm đơn</label><input id="q" name="q" '
-               f'type="search" value="{e(q)}" placeholder="Tên, số điện thoại, mã đơn"></form>'
-               f'<a class="btn add" href="{ADMIN}/new">{icon("plus")}Thêm đơn</a></header>']
+        out = [f'<header><h1>{f"Đơn có “{e(q)}”" if q else "Đơn hàng"}</h1></header>']
         out.append('<div class="tabs">' + ''.join(
-            f'<a class="{"on" if k == tab and not q else ""}{" warn" if k == "trouble" and count(k) else ""}" '
-            f'href="{ADMIN}?tab={k}"><b>{count(k)}</b>{label}</a>' for k, label in TABS + MORE_TABS) + '</div>')
+            f'<a class="{"on" if k == tab and not q else "warn" if k == "todo" and groups.get("trouble") else ""}" '
+            f'href="{ADMIN}?tab={k}"><b>{len(lists[k])}</b>{label}</a>' for k, label, _ in TABS) + '</div>')
         if query.get('msg'):
             out.append(f'<div class="msg" role="status">{e(query["msg"][:900])}</div>')
         if not self.cfg.ghtk_ready:
-            out.append('<div class="msg note">Chưa nối GHTK, nên nút Tạo vận đơn chưa hiện. '
+            out.append('<div class="msg note">Chưa nối GHTK, nên nút Gửi hàng chưa hiện. '
                        'Vẫn đổi trạng thái đơn bằng tay được.</div>')
-        bulk = tab == 'ship' and not q and self.cfg.ghtk_ready
+        bulk = tab == 'todo' and not q and self.cfg.ghtk_ready and bool(groups.get('ship'))
         table = self._table(shown, {**where, 'page': page}, q, opened, bulk)
         if bulk and shown:
             table = (f'<form method="get" action="{ADMIN}/ship" id="bulk">{table}<div class="bulk"><span id="picked">'
-                     'Chọn nhiều đơn để gửi cùng lúc</span><button>Xem phí các đơn đã chọn</button></div></form>')
+                     f'Chọn nhiều đơn để gửi cùng lúc</span><button>{icon("truck", 20)}Gửi GHTK</button></div></form>')
         table += pgah_pages.bar(page, total, 'đơn', lambda n: f'{ADMIN}?' + urlencode({**where, 'page': n}))
         out.append(f'<div class="split"><section class="list">{table}</section>'
-                   + (self._panel(opened, query.get('weight'), f'{ADMIN}?' + urlencode({**where, 'page': page})) if opened is not None else '') + '</div>')
-        out.append(self._connection())
-        return self._shell('Đơn hàng PG Auto Health', ''.join(out), need + count('trouble'))
-
-    def _subtitle(self):
-        if self.cfg.ghtk_ready:
-            return 'Đơn đã nhận tiền và đơn COD vào mục Cần gửi. Trạng thái giao lấy từ GHTK.'
-        return 'Đơn đã nhận tiền và đơn COD vào mục Cần gửi.'
-
-    def _connection(self):
-        c = self.cfg
-        if not c.ghtk_ready or len(c.ghtk_webhook_secret) < 16:
-            return ''
-        url = f'{c.public_base}{PREFIX}/ghtk/webhook?hash={c.ghtk_webhook_secret}'
-        return ('<details class="conn"><summary>Kết nối GHTK</summary><p>Địa chỉ nhận trạng thái (webhook) để khai báo '
-                'trên GHTK. Giữ riêng địa chỉ này.</p><input readonly aria-label="Địa chỉ webhook" '
-                f'value="{html.escape(url)}"><p>Ngoài webhook, trang này còn tự hỏi GHTK mỗi {c.ghtk_poll_minutes} phút.</p></details>')
+                   + (self._panel(opened, query.get('weight'), f'{ADMIN}?' + urlencode({**where, 'page': page}), query.get('edit') == '1')
+                      if opened is not None else '') + '</div>')
+        return self._shell('Đơn hàng PG Auto Health', ''.join(out), q=q)
 
     def _next_step(self, r):
         """Button of the list."""
@@ -581,13 +612,13 @@ class AdminMixin:
         if b == 'ship' and self.address_review(r)['locked']:
             return go('Duyệt địa chỉ')
         if b == 'ship':
-            return go('Tạo vận đơn' if self.cfg.ghtk_ready else 'Xem đơn')
+            return f'<a class="btn" href="{ADMIN}/ship?code={code}">Gửi hàng</a>' if self.cfg.ghtk_ready else go('Xem đơn')
         if b == 'label' and r['ship_label'] and self.cfg.ghtk_ready:
-            return f'<a class="btn" target="_blank" href="{ADMIN}/label/{code}">{icon("print", 16)}In nhãn</a>'
+            return f'<a class="btn" target="_blank" href="{ADMIN}/label/{code}">{icon("print", 18)}In nhãn</a>'
         return go('Xử lý') if b == 'trouble' else ''
 
-    def _tag(self, r):
-        """Status pill, with a longer note under it when there is one."""
+    def _status(self, r):
+        """(tone, text); a longer note follows ': '."""
         b, tone, text = bucket(r), '', ''
         if b == 'ship':
             tone, text = 'wait', 'Chờ duyệt địa chỉ' if self.address_review(r)['locked'] else 'Cần gửi'
@@ -598,6 +629,17 @@ class AdminMixin:
             text = PAY_VI.get(r['status'], r['status']) + (': tự chuyển khi tiền vào' if b == 'unpaid' else '')
         else:
             tone, text = 'good' if b == 'done' else '', FULFILMENT_VI[r['fulfilment']]
+        return tone, text
+
+    def _tone(self, r):
+        return self._status(r)[0]
+
+    def _short(self, r):
+        return self._status(r)[1].partition(': ')[0]
+
+    def _tag(self, r):
+        """Status pill, with the longer note under it when there is one."""
+        tone, text = self._status(r)
         short, _, note = html.escape(text).partition(': ')
         return f'<span class="tag {tone}">{short}</span>' + (f'<small>{note}</small>' if note else '')
 
@@ -613,22 +655,19 @@ class AdminMixin:
             return '<p class="empty">' + ('Không tìm thấy đơn nào.' if q else 'Không có đơn nào ở mục này.') + '</p>'
         body = []
         for r in rows:
-            button = self._next_step(r)
-            code = e(r['code'])
+            b, code = bucket(r), e(r['code'])
             area = ', '.join(x for x in (r['ward'], r['province']) if x)
             href = f'{ADMIN}?' + e(urlencode({**where, 'open': r['code']}))
-            pay = {'bank': 'chuyển khoản', 'momo': 'MoMo', 'cod': 'COD đã thu'}.get(r['method'], r['method'])
-            paid = pay if r['status'] == 'paid' else 'COD chưa thu' if r['status'] == 'cod' else 'chưa trả tiền'
-            pick = (f'<td class="pick"><input type="checkbox" name="code" value="{code}" aria-label="Chọn đơn {code}"></td>'
+            ready = b == 'ship' and not self.address_review(r)['locked'] and self.cfg.ghtk_ready
+            pick = ('<td class="pick">' + (f'<input type="checkbox" name="code" value="{code}" aria-label="Chọn đơn {code}">' if ready else '') + '</td>'
                     if bulk else '')
             on = ' class="on"' if opened is not None and opened['code'] == r['code'] else ''
             body.append(
-                f'<tr{on}>{pick}<td><a href="{href}">{code}</a><small>{e(when(r["created_at"]))}</small></td>'
-                f'<td class="name">{e(r["name"])}<small>{e(area)}</small></td>'
-                f'<td class="num"><b>{money(r["amount"])}</b><small>{r["qty"]} bộ, {e(paid)}</small></td>'
-                f'<td class="state">{self._tag(r)}</td><td class="end">{button}</td></tr>')
-        return ('<table><thead><tr>' + ('<th class="pick"></th>' if bulk else '')
-                + '<th>Đơn</th><th>Người nhận</th><th class="num">Số tiền</th><th>Trạng thái</th><th class="end"></th></tr></thead><tbody>'
+                f'<tr{on}>{pick}<td><a href="{href}">{e(r["name"])}</a><small>{e(area)}</small><small class="code">{code}, {e(when(r["created_at"]))}</small></td>'
+                f'<td class="num"><b>{money(r["amount"])}</b><small>{e(paid_text(r))}, {r["qty"]} bộ</small></td>'
+                f'<td class="state">{self._tag(r)}{self.fee_text([r]) if ready else ""}</td><td class="end">{self._next_step(r)}</td></tr>')
+        return ('<table class="orders"><thead><tr>' + ('<th class="pick"></th>' if bulk else '')
+                + '<th>Người nhận</th><th class="num">Số tiền</th><th>Trạng thái</th><th class="end"></th></tr></thead><tbody>'
                 + ''.join(body) + '</tbody></table>')
 
     def _post(self, action, code, button, cls='soft', inner='', confirm=''):
@@ -636,16 +675,19 @@ class AdminMixin:
         return (f'<form method="post" action="{ADMIN}/ship/{action}"{ask}><input type="hidden" name="code" '
                 f'value="{html.escape(code)}">{inner}<button class="{cls}">{button}</button></form>')
 
-    def _panel(self, r, weight_arg=None, back=ADMIN):
+    def _panel(self, r, weight_arg=None, back=ADMIN, edit=False):
         e = html.escape
         code, b = r['code'], bucket(r)
         addr = pgah_email.address(r)
         line = lambda name, text: f'<div>{icon(name, 17)}<span>{text}</span></div>'
-        out = [f'<aside><div class="top"><h2>{e(code)}</h2><a href="{e(back)}" aria-label="Đóng">{icon("close")}</a></div>'
-               f'<div>{self._tag(r)}</div><div class="who"><strong>{e(r["name"])}</strong>'
+        foot = ''                      # the one next step, always in sight
+        out = [f'<aside><div class="head"><div><h2>{e(code)}</h2>{self._tag(r)}</div><a href="{e(back)}" aria-label="Đóng">{icon("close", 22)}</a></div>'
+               f'<div class="who"><strong>{e(r["name"])}</strong>'
                + line('phone', f'<a href="tel:{e(r["phone"])}">{e(r["phone"])}</a>') + line('pin', e(addr))
                + (line('mail', e(r['email'])) if r['email'] else '')
-               + (line('note', f'Khách ghi chú: {e(r["note"])}') if r['note'] else '') + '</div>']
+               + (line('note', f'Khách ghi chú: {e(r["note"])}') if r['note'] else '')
+               + f'<div class="acts"><a class="btn soft" href="tel:{e(r["phone"])}">{icon("phone")}Gọi</a>'
+               f'<button type="button" class="soft" data-copy="{e(r["name"])}, {e(r["phone"])}, {e(addr)}">{icon("copy")}Chép địa chỉ</button></div></div>']
         ready = self.cfg.ghtk_ready
         if b == 'ship' and ready:
             weight = self.parcel_weight(r, weight_arg)
@@ -664,10 +706,9 @@ class AdminMixin:
             if review['locked']:
                 out.append(self.review_box(r, review))
             elif fee is not None:
-                out.append(self._post('create', code, 'Xác nhận tạo vận đơn', 'main',
-                                      f'<input type="hidden" name="weight_{e(code)}" value="{weight}">'))
-                out.append('<small>Phí do GHTK báo, đã gồm phụ phí xăng dầu. Bấm xác nhận là đăng đơn thật trên GHTK'
-                           + (' và gửi email mã vận đơn cho khách.' if r['email'] else '.') + '</small>')
+                foot = (self._post('create', code, f'{icon("truck", 20)}Gửi hàng, phí {money(fee)}', 'main',
+                                   f'<input type="hidden" name="weight_{e(code)}" value="{weight}">')
+                        + '<small>Bấm là đăng đơn thật trên GHTK' + (' và gửi mail mã vận đơn cho khách.' if r['email'] else '.') + '</small>')
         if r['ship_label']:
             lab = quote(r['ship_label'], safe='')
             out.append(f'<dl class="box"><dt>Vận đơn</dt><dd><a target="_blank" rel="noopener" href="{pgah_email.TRACK_URL}{lab}">{e(r["ship_label"])}</a></dd>'
@@ -681,7 +722,7 @@ class AdminMixin:
             if ready:
                 acts = []
                 if b == 'label':
-                    acts.append(f'<a class="btn" target="_blank" href="{ADMIN}/label/{e(code)}">{icon("print", 16)}In nhãn</a>')
+                    foot = f'<a class="btn main" target="_blank" href="{ADMIN}/label/{e(code)}">{icon("print", 20)}In nhãn</a>'
                 if b in ('label', 'moving', 'trouble'):
                     acts.append(self._post('refresh', code, 'Cập nhật trạng thái'))
                 if b == 'label':
@@ -691,9 +732,12 @@ class AdminMixin:
             if uncertain(r):
                 out.append('<p>GHTK không trả lời lúc tạo vận đơn. Bấm nút dưới để hỏi lại: nếu GHTK đã có đơn thì lấy '
                            'mã vận đơn về, nếu chưa có thì đăng đơn. Không bị trùng đơn.</p>'
-                           + (self._post('create', code, 'Kiểm tra lại với GHTK', 'main') if ready else ''))
+)
+                foot = self._post('create', code, 'Kiểm tra lại với GHTK', 'main') if ready else ''
             else:
-                out.append(f'<p><a class="btn" href="tel:{e(r["phone"])}">Gọi khách {e(r["phone"])}</a></p>')
+                foot = f'<a class="btn main" href="tel:{e(r["phone"])}">{icon("phone", 20)}Gọi khách {e(r["phone"])}</a>'
+                if r['ship_status'] == 10:
+                    out.append(self._post('seen', code, 'Đã xử lý, chờ giao lại'))
                 if r['ship_status'] in (-1, 7, 11, 13, 21):
                     out.append(self._post('again', code, 'Gửi lại, tạo vận đơn mới',
                                           confirm=f'Đưa {code} về mục Cần gửi?'))
@@ -704,7 +748,7 @@ class AdminMixin:
             fields = ''.join(f'<label for="a-{k}">{t}</label><input id="a-{k}" name="{k}" value="{e(r[k] or "")}">'
                              for k, t in (('name', 'Người nhận'), ('phone', 'Số điện thoại'), ('address', 'Số nhà, đường'),
                                           ('ward', 'Phường/Xã'), ('province', 'Tỉnh/Thành phố')))
-            out.append('<details><summary>Sửa người nhận</summary>' + self._post('address', code, 'Lưu', inner=fields) + '</details>')
+            out.append(f'<details{" open" if edit else ""}><summary>Sửa người nhận</summary>' + self._post('address', code, 'Lưu', inner=fields) + '</details>')
         if not r['ship_label'] and not r['ship_state'] and b in ('ship', 'moving') and r['status'] in PAYABLE:
             out.append('<details><summary>Đã tạo vận đơn trên GHTK rồi</summary>'
                        + self._post('link', code, 'Gắn vận đơn', inner='<label for="lb">Mã vận đơn GHTK</label><input id="lb" name="label" required>'
@@ -714,7 +758,7 @@ class AdminMixin:
                           for k, t in FULFILMENT_VI.items())
         out.append(f'<details><summary>Đổi trạng thái bằng tay</summary><form method="post" action="{ADMIN}/orders/{e(code)}">'
                    f'<label for="ff">Trạng thái</label><select id="ff" name="fulfilment">{options}</select><button class="soft">Lưu</button></form></details>')
-        out.append(self._money(r) + '</div></aside>')
+        out.append(self._money(r) + '</div>' + (f'<div class="foot">{foot}</div>' if foot else '') + '</aside>')
         return ''.join(out)
 
     def _money(self, r):
@@ -743,7 +787,7 @@ class AdminMixin:
             for t, note, ok in steps) + '</ol>'
 
     def admin_ship_review(self, codes):
-        """Fees of several orders before the owner confirms them together."""
+        """Fees of the chosen orders before the owner confirms them together."""
         e = html.escape
         codes = [c for c in dict.fromkeys(codes) if ORDER_CODE_RE.match(c)][:MAX_BULK]
         rows = [r for r in map(self.order_row, codes) if r is not None and bucket(r) == 'ship']
@@ -758,30 +802,19 @@ class AdminMixin:
                 fee, why = None, 'địa chỉ cần duyệt trước.'
             if fee is not None:
                 total, good = total + fee, good + 1
-                last = (f'{money(fee)}<input type="hidden" name="code" value="{code}">'
+                last = (f'<b>{money(fee)}</b><input type="hidden" name="code" value="{code}">'
                         f'<input type="hidden" name="weight_{code}" value="{self.parcel_weight(r)}">')
             else:
                 last = f'<small class="bad">Bỏ qua: {e(why)}</small>'
-            body.append(f'<tr><td><a href="{ADMIN}?tab=ship&amp;open={code}">{code}</a><small>{r["qty"]} bộ, {self.parcel_weight(r)} g{", thu hộ " + money(r["amount"]) if self.collect(r) else ""}</small></td>'
-                        f'<td><b>{e(r["name"])}</b><small>{e(pgah_email.address(r))}</small>'
-                        + (f'<small class="ok">Gửi GHTK: {e(fixed)}</small>' if fixed else '') + f'</td><td>{last}</td></tr>')
-        confirm = (f'<div class="bulk"><span>Tổng phí ước tính {money(total)}, shop trả</span>'
-                   f'<button>Xác nhận tạo {good} vận đơn</button></div>') if good else ''
-        main = (f'<header><div><h1>Xem lại {len(rows)} đơn trước khi gửi</h1><p>Bấm xác nhận là đăng đơn thật trên GHTK. '
-                'Phí do GHTK báo, đã gồm phụ phí xăng dầu.</p></div></header>'
-                f'<form method="post" action="{ADMIN}/ship/create"><section class="list"><table><thead><tr><th>Đơn</th>'
-                f'<th>Người nhận</th><th>Phí GHTK</th></tr></thead><tbody>{"".join(body)}</tbody></table>{confirm}</section></form>'
-                f'<p class="more"><a href="{ADMIN}?tab=ship">Quay lại</a></p>')
-        return self._shell('Gửi nhiều đơn', main, 0)
-
-
-JS = """
-{const t=document.querySelector('.tabs .on');if(t)t.parentNode.scrollLeft=t.offsetLeft-t.parentNode.offsetLeft-40}
-{const b=document.getElementById('bulk');if(b){const p=document.getElementById('picked'),t=p.textContent;b.addEventListener('change',()=>{
-const n=b.querySelectorAll('input[name=code]:checked').length;p.textContent=n?'Đã chọn '+n+' đơn':t})
-b.addEventListener('submit',e=>{if(!b.querySelector('input[name=code]:checked')){e.preventDefault();p.textContent='Tích chọn ít nhất một đơn'}})}
-document.querySelectorAll('form[method=post]').forEach(f=>f.addEventListener('submit',e=>{
-if(f.dataset.confirm&&!confirm(f.dataset.confirm)){e.preventDefault();return}
-f.querySelectorAll('button').forEach(x=>x.disabled=true)}))
-addEventListener('pageshow',()=>document.querySelectorAll('button').forEach(x=>x.disabled=false))}
-"""
+            body.append(f'<tr><td><a href="{ADMIN}?tab=ship&amp;open={code}">{e(r["name"])}</a><small>{e(pgah_email.address(r))}</small>'
+                        + (f'<small class="ok">Gửi GHTK: {e(fixed)}</small>' if fixed else '')
+                        + f'<small class="code">{code}, {r["qty"]} bộ, {self.parcel_weight(r)} g{", thu hộ " + money(r["amount"]) if self.collect(r) else ""}</small></td>'
+                        f'<td class="num">{last}</td></tr>')
+        confirm = (f'<div class="bulk live"><span>Tổng phí <b>{money(total)}</b>, shop trả</span>'
+                   f'<button>{icon("truck", 20)}Gửi {good} đơn</button></div>') if good else ''
+        main = (f'<header><div><h1>{f"Gửi {good} đơn qua GHTK?" if good else "Chưa gửi được đơn nào"}</h1><p>Phí do GHTK báo, đã gồm phụ phí xăng dầu. '
+                'Bấm gửi là đăng đơn thật.</p></div>'
+                f'<a class="btn soft" href="{ADMIN}?tab=todo">Để sau</a></header>'
+                f'<form method="post" action="{ADMIN}/ship/create"><section class="list"><table><thead><tr>'
+                f'<th>Người nhận</th><th class="num">Phí GHTK</th></tr></thead><tbody>{"".join(body)}</tbody></table>{confirm}</section></form>')
+        return self._shell('Gửi hàng', f'<div class="narrow">{main}</div>')

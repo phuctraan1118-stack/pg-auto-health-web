@@ -13,10 +13,16 @@ Endpoints
   POST /api/shop/momo/ipn               MoMo server-to-server result (IPN)
   POST /api/shop/sepay/webhook          SePay bank-transfer notification
   POST /api/shop/ghtk/webhook?hash=X    GHTK shipment status
-  GET  /api/shop/admin                  order queues and detail, see pgah_admin.py; sign-in in pgah_login.py
+  GET  /api/shop/admin                  what needs the owner today, see pgah_home.py; sign-in in pgah_login.py
+  GET  /api/shop/admin?tab=...&open=... order queues and detail, see pgah_admin.py
+  GET  /api/shop/admin/search?q=...     orders, app accounts and KOLs
+  GET  /api/shop/admin/settings         state of every connection
+  GET  /api/shop/admin/fees?code=...    GHTK fees of orders for a list (JSON)
+  POST /api/shop/admin/parse, /quote    split a pasted message; fee of an order being typed (JSON)
+  GET  /api/shop/admin/font/<file>      font of the admin, no sign-in
   GET  /api/shop/admin/new              type in an order (Zalo, phone, COD); POST saves it, see pgah_manual.py
   GET  /api/shop/admin/ship?code=...    review fees of several orders
-  POST /api/shop/admin/ship/<action>    create | link | cancel | again | refresh | address
+  POST /api/shop/admin/ship/<action>    create | link | cancel | again | refresh | address | approve | mail | seen
   GET  /api/shop/admin/bank             receiving account; POST start | confirm | cancel
   GET  /api/shop/admin/telegram         order messages to the owner; POST test
   GET  /api/shop/admin/users            app accounts; POST gift | remove-device | sign-out | lock | unlock
@@ -53,6 +59,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pgah_admin
 import pgah_bank
 import pgah_channels
+import pgah_home
 import pgah_kol
 import pgah_sales
 import pgah_login
@@ -61,6 +68,8 @@ import pgah_review
 import pgah_telegram
 import pgah_users
 import pgah_manual
+import pgah_paste
+import pgah_ui
 import pgah_email
 import pgah_ghtk
 import pgah_tiktok
@@ -512,7 +521,7 @@ def build_message(subject, text, html_body, to, reply_to=None):
 class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixin,
           pgah_review.ReviewMixin, pgah_mail.MailMixin, pgah_login.LoginMixin,
           pgah_kol.KolAdminMixin, pgah_sales.SalesMixin, pgah_users.UsersMixin,
-          pgah_manual.ManualMixin, pgah_channels.ChannelsMixin):
+          pgah_manual.ManualMixin, pgah_channels.ChannelsMixin, pgah_home.HomeMixin):
     def __init__(self, cfg):
         self.cfg = cfg
         self.store = Store(cfg.db_path)
@@ -1097,7 +1106,7 @@ def make_handler(app):
         def client_ip(self):
             return self.headers.get('X-Real-IP') or self.client_address[0]
 
-        def send(self, status, payload=None, content_type='application/json; charset=utf-8', extra=None):
+        def send(self, status, payload=None, content_type='application/json; charset=utf-8', extra=None, cache='no-store'):
             body = b''
             if payload is not None:
                 body = payload if isinstance(payload, bytes) else (
@@ -1107,7 +1116,7 @@ def make_handler(app):
             if body:
                 self.send_header('Content-Type', content_type)
             self.send_header('Content-Length', str(len(body)))
-            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Cache-Control', cache)
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('X-Frame-Options', 'DENY')
             for key, value in (extra or {}).items():
@@ -1158,6 +1167,9 @@ def make_handler(app):
                 if app.admin_ok(self.headers.get('Cookie')):
                     return self.send(303, None, extra={'Location': pgah_login.safe_next(self.query().get('next'))})
                 return self.send(200, app.login_view(self.query(), self.headers.get('Cookie')), 'text/html; charset=utf-8')
+            if path.startswith(pgah_ui.FONTS):
+                font = pgah_ui.font_file(path[len(pgah_ui.FONTS):])
+                return self.send(200, font, 'font/woff2', cache='public, max-age=31536000, immutable') if font else self.send(404, {'error': 'not_found'})
             if path == f'{PREFIX}/admin/session':       # the Zalo bot's admin asks this with its visitor's cookie
                 return self.send(204 if app.admin_ok(self.headers.get('Cookie')) else 401)
             if path == f'{PREFIX}/admin/kol':
@@ -1166,7 +1178,8 @@ def make_handler(app):
                 return self.send(200, app.admin_kol_page(self.query()),
                                  'text/html; charset=utf-8')
             if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/new', f'{PREFIX}/admin/ship', f'{PREFIX}/admin/bank',
-                        f'{PREFIX}/admin/telegram', f'{PREFIX}/admin/users', pgah_channels.CHANNELS, pgah_tiktok.CALLBACK, f'{PREFIX}/admin/sales', f'{PREFIX}/admin/sales.xlsx') \
+                        f'{PREFIX}/admin/telegram', f'{PREFIX}/admin/users', pgah_channels.CHANNELS, pgah_tiktok.CALLBACK, f'{PREFIX}/admin/sales', f'{PREFIX}/admin/sales.xlsx',
+                        f'{PREFIX}/admin/search', f'{PREFIX}/admin/settings', f'{PREFIX}/admin/fees') \
                     or path.startswith(f'{PREFIX}/admin/label/'):
                 if not app.admin_ok(self.headers.get('Cookie')):
                     return self.send(303, None, extra={'Location': pgah_login.login_url(self.path)})
@@ -1175,6 +1188,14 @@ def make_handler(app):
                     if pdf is None:
                         return self.send(502, error, 'text/plain; charset=utf-8')
                     return self.send(200, pdf, 'application/pdf')
+                if path.endswith('/search'):
+                    q = self.query()
+                    return self.send(200, app.admin_search(clean(q.get('q'), 80), q.get('part') == '1'), 'text/html; charset=utf-8')
+                if path.endswith('/settings'):
+                    return self.send(200, app.admin_links_page(), 'text/html; charset=utf-8')
+                if path.endswith('/fees'):
+                    from urllib.parse import parse_qs, urlsplit
+                    return self.send(200, app.fees_json(parse_qs(urlsplit(self.path).query).get('code', [])))
                 if path.endswith('/new'):
                     return self.send(200, app.admin_manual_page(), 'text/html; charset=utf-8')
                 if path == pgah_tiktok.CALLBACK:
@@ -1202,7 +1223,10 @@ def make_handler(app):
                     if page is None:
                         return self.send(303, None, extra={'Location': f'{PREFIX}/admin?tab=ship'})
                     return self.send(200, page, 'text/html; charset=utf-8')
-                return self.send(200, app.admin_orders_page(self.query()), 'text/html; charset=utf-8')
+                query = self.query()
+                if not query.keys() & {'tab', 'open', 'q', 'page'}:
+                    return self.send(200, app.admin_home_page(clean(query.get('msg'), 900)), 'text/html; charset=utf-8')
+                return self.send(200, app.admin_orders_page(query), 'text/html; charset=utf-8')
             return self.send(404, {'error': 'not_found'})
 
         def do_POST(self):
@@ -1263,10 +1287,17 @@ def make_handler(app):
                     return self.send(303, None, extra={'Location': pgah_login.LOGIN, 'Set-Cookie': app.logout(cookie)})
                 if not app.admin_ok(cookie):
                     return self.send(303, None, extra={'Location': pgah_login.LOGIN})
+                home = lambda msg: self.send(303, None, extra={'Location': f'{PREFIX}/admin?' + urlencode({'msg': msg[:900]})})
+                if path == f'{PREFIX}/admin/parse':
+                    return self.send(200, pgah_paste.parse(form.get('text')))
+                if path == f'{PREFIX}/admin/quote':
+                    return self.send(200, app.quote_json(form))
             if path.startswith(f'{PREFIX}/admin/kol/'):
                 error = app.admin_kol_action(path.rsplit('/', 1)[1], form)
                 action = path.rsplit('/', 1)[1]
                 target = {'msg': error or pgah_kol.DONE.get(action, 'Đã lưu.')}
+                if form.get('back') == 'home':
+                    return home(target['msg'])
                 if form.get('id', '').isdigit():
                     target['open'] = form['id']
                 elif error and action == 'add':
@@ -1296,6 +1327,8 @@ def make_handler(app):
                     msg, tab, code = app.admin_ship_action(name, form, lists)
                 else:
                     msg, tab, code = app.admin_set_fulfilment(name, form.get('fulfilment', ''))
+                if form.get('back') == 'home':
+                    return home(msg)
                 return self.send(303, None, extra={'Location': f'{PREFIX}/admin?' + urlencode(
                     {'tab': tab, 'open': code, 'msg': msg[:900]})})
             return self.send(404, {'error': 'not_found'})

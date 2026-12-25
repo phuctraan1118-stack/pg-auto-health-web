@@ -90,6 +90,15 @@ def xlsx(sheets):
     return buf.getvalue()
 
 
+def chart(bars, cls=''):
+    """Column chart on the dark panel. bars: [(label, units)]"""
+    top, last = max(n for _, n in bars) or 1, len(bars) - 1
+    side = lambda i: 'l' if i * 6 < last else 'r' if i * 6 > last * 5 else ''
+    return (f'<div class="plot {cls}">' + ''.join(
+        f'<div class="{side(i)}" tabindex="0" aria-label="{k}: {n} bộ"><span>{k}: {n} bộ</span><i style="height:{n / top * 100:.1f}%"></i></div>' for i, (k, n) in enumerate(bars))
+        + f'</div><div class="days" aria-hidden="true"><span>{bars[0][0]}</span><span>Số bộ bán được, cao nhất {max(n for _, n in bars)}</span><span>{bars[-1][0]}</span></div>')
+
+
 class SalesMixin:
     """Needs store, kol_ledger and _shell from App."""
 
@@ -121,20 +130,12 @@ class SalesMixin:
         kol = sum(c for _, _, c in good)
         span = f'{dm(a)} đến {dm(b)}' if a.year == b.year == today.year else f'{a:%d/%m/%Y} đến {b:%d/%m/%Y}'
         presets = (('week', '7 ngày'), ('month', 'Tháng này'), ('last', 'Tháng trước'), ('year', 'Năm nay'))
-        head = f'Thu {money(total)} từ {units} bộ' if units else 'Chưa có đơn nào đã trả tiền'
-        out = [f'<header><div><h1>{head}</h1><p>{span}, tính theo ngày khách trả tiền.</p></div>'
-               f'<a class="btn soft" href="{ADMIN}/sales.xlsx?from={a}&amp;to={b}">{icon("download")}Tải Excel cho kế toán</a></header>',
+        out = ['<header><h1>Doanh thu</h1>'
+               f'<a class="btn soft" href="{ADMIN}/sales.xlsx?from={a}&amp;to={b}">{icon("download", 20)}Tải Excel cho kế toán</a></header>',
                '<div class="filter"><div class="seg">' + ''.join(
                    f'<a href="{ADMIN}/sales?range={k}"{" aria-current=page" if k == key else ""}>{label}</a>'
                    for k, label in presets) + f'</div><form method="get" action="{ADMIN}/sales"><label for="d1">Từ</label>'
                f'<input id="d1" type="date" name="from" value="{a}" required><label for="d2">đến</label><input id="d2" type="date" name="to" value="{b}" required><button class="soft">Xem</button></form></div>']
-        steps = [('Khách đã trả', total, f'{len(good)} đơn, đã gồm VAT'), ('VAT trong đó', -vat, 'Phần thuế trong giá bán'),
-                 ('Phí GHTK', -ship, 'Theo vận đơn tạo từ trang này'), ('Hoa hồng KOL', -kol, 'Gồm cả phần chưa đến kỳ trả')]
-        rest = total - vat - ship - kol
-        num = lambda n: money(n) if n >= 0 else '−' + money(-n)
-        out.append('<div class="duo"><section class="card"><h2>Tiền thu được chia ra</h2><table class="sum"><tbody>' + ''.join(
-            f'<tr><td>{t}<small>{note}</small></td><td>{num(n)}</td></tr>' for t, n, note in steps)
-            + f'<tr class="on"><td><b>Còn lại</b><small>Chưa trừ giá nhập hàng và chi phí khác</small></td><td><b>{num(rest)}</b></td></tr></tbody></table></section>')
         monthly = (b - a).days > MONTHS_FROM_DAYS
         label = (lambda d: d.strftime('%m/%Y')) if monthly else dm
         bars, d = {}, a
@@ -143,15 +144,24 @@ class SalesMixin:
             d += timedelta(days=1)
         for r, day, _ in good:
             bars[label(day)] += r['qty']
-        top = max(bars.values()) or 1
-        every, last = -(-len(bars) // 7), len(bars) - 1             # at most 7 date labels
-        side = lambda i: 'l' if i * 6 < last else 'r' if i * 6 > last * 5 else ''
-        out.append(f'<section class="card"><h2>Số bộ bán được theo {"tháng" if monthly else "ngày"}</h2><div class="plot">'
-                   f'<em style="bottom:88%;height:0">{top} bộ</em>' + ''.join(
-            f'<div class="{side(i)}" tabindex="0" aria-label="{k}: {n} bộ"><span>{k}: {n} bộ</span><i style="height:{n / top * 88:.1f}%"></i></div>'
-            for i, (k, n) in enumerate(bars.items()))
-            + '</div><div class="days" aria-hidden="true">' + ''.join(f'<span>{k if i % every == 0 else ""}</span>' for i, k in enumerate(bars))
-            + '</div></section></div>')
+        out.append(f'<section class="navy"><small>Khách đã trả, {span}</small><p class="huge">{money(total)}</p><small>{units} bộ trong {len(good)} đơn, tính theo ngày khách trả tiền</small>'
+                   + chart(list(bars.items()), 'tall') + '</section>')
+        steps = [('Khách đã trả', total, 'Đã gồm VAT'), ('VAT trong đó', -vat, 'Phần thuế trong giá bán'),
+                 ('Phí GHTK', -ship, 'Theo vận đơn tạo từ trang này'), ('Hoa hồng KOL', -kol, 'Gồm cả phần chưa đến kỳ trả')]
+        rest = total - vat - ship - kol
+        num = lambda n: money(n) if n >= 0 else '−' + money(-n)
+        where = {'Website': 0, 'Website, qua KOL': 0, 'Zalo và điện thoại': 0}
+        with self.store.connect() as db:
+            typed = {r['code'] for r in db.execute("SELECT DISTINCT code FROM events WHERE kind='created_by_hand'")}
+        for r, _, _ in good:
+            where['Zalo và điện thoại' if r['code'] in typed else 'Website, qua KOL' if r['kol_code'] else 'Website'] += r['qty']
+        most = max(where.values()) or 1
+        out.append('<div class="home"><section class="card"><h2>Tiền thu được chia ra</h2><table class="sums"><tbody>' + ''.join(
+            f'<tr><td>{t}<small>{note}</small></td><td>{num(n)}</td></tr>' for t, n, note in steps)
+            + f'<tr class="on"><td><b>Còn lại</b><small>Chưa trừ giá nhập hàng và chi phí khác</small></td><td><b>{num(rest)}</b></td></tr></tbody></table></section>'
+            '<section class="card"><h2>Bán được ở đâu</h2><div class="shares">' + ''.join(
+                f'<div class="share"><span>{k}</span><i style="width:{n / most * 100:.1f}%"></i><b>{n} bộ</b></div>' for k, n in where.items())
+            + '</div><small>Đơn TikTok Shop xem trên TikTok, chưa tính ở đây.</small></section></div>')
         with self.store.connect() as db:
             waiting, owed = db.execute("SELECT COUNT(*), COALESCE(SUM(amount),0) FROM orders WHERE status='cod' AND fulfilment IN ('new','shipped')").fetchone()
         if waiting:
@@ -159,7 +169,7 @@ class SalesMixin:
         if void:
             out.append(f'<div class="msg note">Không tính {len(void)} đơn đã hủy hoặc trả hàng, tổng {money(sum(r["amount"] for r, _, _ in void))}. '
                        'Các đơn này nằm ở trang tính thứ hai trong tệp Excel.</div>')
-        return self._shell('Doanh thu', '<div class="narrow wide">' + ''.join(out) + '</div>', 0, 'sales')
+        return self._shell('Doanh thu', ''.join(out), 'sales')
 
     def sales_xlsx(self, query):
         """(file name, bytes) for the chosen range."""

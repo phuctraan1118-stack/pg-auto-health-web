@@ -138,7 +138,7 @@ class GhtkTests(unittest.TestCase):
         self.assertEqual(pgah_admin.bucket(self.row(c)), 'trouble'); self.assertTrue(self.app.ship_again(c)[0]); self.assertEqual(pgah_admin.bucket(self.row(c)), 'ship')
     def test_fee_refusal_has_no_confirm_button(self):
         c = self.order(); self.fake.fee_error = 'Kiểm tra tên tỉnh'; page = self.app.admin_orders_page({'open': c})
-        self.assertIn('Kiểm tra tên tỉnh', page); self.assertNotIn('Xác nhận tạo vận đơn', page)
+        self.assertIn('Kiểm tra tên tỉnh', page); self.assertNotIn('Gửi hàng, phí', page)
     def test_address_is_tidied(self):
         c = self.order(ward='P. Phú Mỹ,', phone='+84912345678', address='Cảng A, đường B,', province='TP. Hồ Chí Minh')
         page = self.app.admin_orders_page({'open': c}); self.assertIn('0912345678, Cảng A, đường B, Phường Phú Mỹ', page)
@@ -163,7 +163,7 @@ class GhtkTests(unittest.TestCase):
         self.assertIn('đã gắn', self.app.admin_ship_action('link', {'code': g, 'label': '15000888', 'force': '1'}, {})[0])
     def test_pages_without_token(self):
         c = self.order(); self.app.cfg.ghtk_token = ''; page = self.app.admin_orders_page({'open': c})
-        self.assertIn('Chưa nối GHTK', page); self.assertNotIn('Xác nhận tạo', page); self.assertIn('Khách &lt;b&gt;', page)
+        self.assertIn('Chưa nối GHTK', page); self.assertNotIn('Gửi hàng, phí', page); self.assertIn('Khách &lt;b&gt;', page)
         self.assertIsNone(self.app.admin_ship_review([c])); self.app.admin_set_fulfilment(c, 'done'); self.assertEqual(self.row(c)['fulfilment'], 'done')
     def test_old_unpaid_leaves_queue(self):
         old = (datetime.now(shop.VN) - timedelta(days=5)).isoformat(timespec='seconds')
@@ -185,7 +185,7 @@ class GhtkTests(unittest.TestCase):
         body = f'code={a}&weight_{a}=400&code={b}&weight_{b}=400'.encode()
         self.assertEqual(call('/admin/ship/create', body, Origin='https://pgautohealth.com')[0], 303); self.assertEqual(self.fake.posts, []); self.assertEqual(call('/admin/ship/create', body, **auth)[0], 403)
         self.assertEqual(call('/admin/ship/create', body, Origin='https://evil.example', **auth)[0], 403); self.assertEqual(self.fake.posts, [])
-        page = call(f'/admin/ship?code={a}&code={b}', **auth)[1].decode(); self.assertIn('70.000đ', page); self.assertIn('Xác nhận tạo 2 vận đơn', page)
+        page = call(f'/admin/ship?code={a}&code={b}', **auth)[1].decode(); self.assertIn('70.000đ', page); self.assertIn('Gửi 2 đơn', page)
         st, _, h = call('/admin/ship/create', body, Origin='https://pgautohealth.com', **auth); self.assertEqual(st, 303); self.assertIn('tab=label', h['Location'])
         self.assertEqual(len(self.fake.orders), 2); self.assertEqual(call('/admin/label/' + a, **auth)[1][:5], b'%PDF-')
         L = self.row(a)['ship_label']; at = '2026-12-23T01:00:00%2B07:00'

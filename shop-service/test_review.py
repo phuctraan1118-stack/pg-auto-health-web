@@ -40,7 +40,7 @@ class ReviewTests(test_ghtk.GhtkTests):
 
     def test_message_then_tap_unlocks_but_does_not_ship(self):
         c = self.bad(address='12 Lê Lợi, gọi 0912 345 678 gặp khách bí mật'); page = self.app.admin_orders_page({'open': c})
-        self.assertNotIn('Xác nhận tạo vận đơn', page); self.assertIn('Duyệt, ghi là Phường Phú Mỹ', page); self.assertIn('Địa chỉ cần duyệt trước', page)
+        self.assertNotIn('Gửi hàng, phí', page); self.assertIn('Duyệt, ghi là Phường Phú Mỹ', page); self.assertIn('Địa chỉ cần duyệt trước', page)
         self.assertIn('cần duyệt trước', self.app.admin_ship_review([c])); self.assertIn('cần duyệt', self.app.ship_create(c)[1]); self.assertEqual(self.fake.posts, [])
         self.app.review_once(); self.app.review_once(); self.assertEqual(len(self.tg['sent']), 1); text = self.tg['sent'][0]['text']
         for want in (c, '12 Lê Lợi', 'Phú Mỹ, TP. Hồ Chí Minh', 'thiếu chữ', '[ẩn số]', '[ẩn tên]'): self.assertIn(want, text)
@@ -48,7 +48,7 @@ class ReviewTests(test_ghtk.GhtkTests):
         self.assertLessEqual(len(self.button()['callback_data'].encode()), 64); self.assertIn('?open=' + c, self.button(2)['url'])
         self.assertEqual(self.tap(self.button()['callback_data']), 2); self.assertEqual(self.tg['calls'][-2:], ['answerCallbackQuery', 'editMessageText'])
         self.assertEqual(self.fake.posts, []); self.assertEqual(self.row(c)['ward'], 'Phường Phú Mỹ')
-        self.assertIn('Xác nhận tạo vận đơn', self.app.admin_orders_page({'open': c})); self.tap(self.button()['callback_data'])
+        self.assertIn('Gửi hàng, phí', self.app.admin_orders_page({'open': c})); self.tap(self.button()['callback_data'])
         self.app.review_once(); self.assertEqual(self.tg['calls'].count('sendMessage'), 1)
         self.assertTrue(self.app.ship_create(c)[0]); self.assertEqual(self.fake.posts[0]['order']['ward'], 'Phường Phú Mỹ')
         self.tap(self.button()['callback_data']); self.assertIn('không còn chờ', self.tg['sent'][-1]['text'])

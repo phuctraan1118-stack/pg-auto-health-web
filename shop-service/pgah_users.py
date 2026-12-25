@@ -190,11 +190,10 @@ class UsersMixin:
                 errors.append(str(exc))
         else:
             errors.append('Chưa nối với máy chủ app.')
-        title = f'{data["counts"]["all"]} người dùng app' if data else 'Người dùng app'
+        title = f'Người dùng có “{e(q)}”' if q else f'{data["counts"]["all"]} người dùng app' if data else 'Người dùng app'
         sub = (f'{data["newIn7Days"]} người mới trong 7 ngày, {data["seenIn30Days"]} người mở app trong 30 ngày. '
                'Chỉ gồm người đã đăng nhập.') if data else 'Tài khoản đăng nhập trên app iPhone và Android.'
-        out = [f'<header><div><h1>{title}</h1><p>{sub}</p></div><form class="find" method="get" action="{USERS}">{icon("search")}'
-               f'<label for="q">Tìm người dùng</label><input id="q" name="q" type="search" value="{e(q)}" placeholder="Tên, email, số điện thoại"></form></header>']
+        out = [f'<header><div><h1>{title}</h1><p>{sub}</p></div></header>']
         if query.get('msg'):
             out.append(f'<div class="msg" role="status">{e(query["msg"][:300])}</div>')
         out += [f'<div class="msg note" role="alert">{e(x)}</div>' for x in errors]
@@ -204,7 +203,7 @@ class UsersMixin:
                 for key, label, count in TABS) + '</div>')
             out.append(f'<div class="split"><section class="list">{self._users_table(data, user, link)}{pgah_pages.bar(page, data["found"], "người", lambda n: USERS + "?" + urlencode({**where, "page": n}))}</section>'
                        + (self._user_panel(user, where, link) if user else '') + '</div>')
-        return self._shell('Người dùng app PG Auto Health', ''.join(out), 0, 'users')
+        return self._shell('Người dùng app PG Auto Health', ''.join(out), 'users', q)
 
     def _users_table(self, data, opened, link):
         e = html.escape
@@ -236,7 +235,7 @@ class UsersMixin:
 
         line = lambda i, text: f'<div>{icon(i, 17)}<span>{text}</span></div>'
         tel = ''.join(c for c in u['phone'] if c.isdigit() or c == '+')
-        out = [f'<aside><div class="top"><h2>{e(name)}</h2><a href="{link()}" aria-label="Đóng">{icon("close")}</a></div>'
+        out = [f'<aside><div class="head"><h2>{e(name)}</h2><a href="{link()}" aria-label="Đóng">{icon("close")}</a></div>'
                f'<div><span class="tag {tone}">{e(pill)}</span>{f"<small>{e(note)}</small>" if note else ""}</div><div class="who">'
                + (line('mail', e(u['email'])) if u['email'] else '')
                + (line('phone', f'<a href="tel:{e(tel)}">{e(u["phone"])}</a>') if tel else '')

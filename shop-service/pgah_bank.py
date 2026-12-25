@@ -209,4 +209,4 @@ class BankMixin:
                 line = lambda x: e(f'{x[0]} {x[1]} {x[2]}, {"bật" if x[3] else "tắt"}')
                 items.append(f'<li>{e(when(r["at"]))}<small>Từ {line(d["old"])}<br>Sang {line(d["new"])}</small></li>')
             out.append('<section class="card"><h2>Lịch sử thay đổi</h2><ul class="log">' + ''.join(items) + '</ul></section>')
-        return self._shell('Tài khoản nhận tiền', '<div class="narrow">' + ''.join(out) + '</div>', 0, 'bank')
+        return self._shell('Tài khoản nhận tiền', '<div class="narrow">' + ''.join(out) + '</div>', 'links')

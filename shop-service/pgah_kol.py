@@ -83,8 +83,8 @@ class KolAdminMixin:
         total = sum(x[1]['balance'] for x in groups['due'])
         pay_day = next_pay_day(today).strftime('%d/%m')
         head = f'Cần trả {money(total)} hoa hồng vào {pay_day}' if total else 'Chưa có hoa hồng nào cần trả'
-        out = [f'<header><div><h1>{head}</h1><p>Chỉ tính đơn đã giao và qua {self.cfg.kol_hold_days} ngày đổi trả. '
-               f'Shop trả vào ngày {PAY_DAY} hằng tháng.</p></div><a class="btn" href="{ADMIN}/kol?new=1">{icon("plus")}Thêm KOL</a></header>',
+        out = [f'<header><div><h1>KOL</h1><p>{head}. Chỉ tính đơn đã giao và qua {self.cfg.kol_hold_days} ngày đổi trả.'
+               f'</p></div><a class="btn soft" href="{ADMIN}/kol?new=1">{icon("plus", 20)}Thêm KOL</a></header>',
                '<div class="tabs">' + ''.join(
                    f'<a class="{"on" if k == tab else ""}{" warn" if k == "pending" and groups[k] else ""}" '
                    f'href="{ADMIN}/kol?tab={k}"><b>{len(groups[k])}</b>{label}</a>' for k, label in TABS) + '</div>']
@@ -92,7 +92,7 @@ class KolAdminMixin:
             out.append(f'<div class="msg" role="status">{e(query["msg"][:300])}</div>')
         shown, page = pgah_pages.cut(groups[tab], query, opened and (lambda x: x[0]['id'] == opened[0]['id']))
         rows = ''.join(self._kol_row(k, s, tab, page, opened is not None and k['id'] == opened[0]['id']) for k, s in shown)
-        table = ('<table><thead><tr><th>KOL</th><th class="num">Đã bán</th><th class="num">Đang chờ</th><th class="num">Cần trả</th><th class="end"></th></tr>'
+        table = ('<table class="kols"><thead><tr><th>KOL</th><th class="num">Đã bán</th><th class="num">Đang chờ</th><th class="num">Cần trả</th><th class="end"></th></tr>'
                  f'</thead><tbody>{rows}</tbody></table>' if rows else '<p class="empty">Không có KOL nào ở mục này.</p>')
         table += pgah_pages.bar(page, len(groups[tab]), 'KOL', lambda n: f'{ADMIN}/kol?tab={tab}&page={n}')
         side = self._kol_panel(*opened, payouts, tab, page, today) if opened else self._kol_add() if query.get('new') else ''
@@ -104,7 +104,7 @@ class KolAdminMixin:
                    f'KOL nhận {c.kol_rate_bps / 100:g}% cho bộ thứ 1 đến {c.kol_tier_unit - 1} trong năm và '
                    f'{c.kol_rate2_bps / 100:g}% từ bộ thứ {c.kol_tier_unit}, tính trên số tiền khách trả sau giảm. '
                    'Đơn hủy hoặc trả hàng không tính.</p></details>')
-        return self._shell('KOL và hoa hồng', ''.join(out), 0, 'kol')
+        return self._shell('KOL và hoa hồng', ''.join(out), 'kol')
 
     def _kol_row(self, k, s, tab, page, on):
         e = html.escape
@@ -133,7 +133,7 @@ class KolAdminMixin:
         channel = e(k['channel'] or 'chưa có')
         if re.match(r'https?://[^\s]+$', k['channel'] or ''):
             channel = f'<a href="{channel}" target="_blank" rel="noopener noreferrer nofollow">{channel}</a>'
-        out = [f'<div class="top"><h2>{e(k["name"])}</h2><a href="{ADMIN}/kol?tab={e(tab)}&amp;page={page}" aria-label="Đóng">{icon("close")}</a></div>',
+        out = [f'<div class="head"><h2>{e(k["name"])}</h2><a href="{ADMIN}/kol?tab={e(tab)}&amp;page={page}" aria-label="Đóng">{icon("close")}</a></div>',
                f'<dl class="box"><dt>Trạng thái</dt><dd>{STATE[k["status"]]}</dd>'
                + (f'<dt>Mã</dt><dd><b>{e(k["code"])}</b></dd>' if k['code'] else '')
                + f'<dt>Điện thoại</dt><dd><a href="tel:{e(k["phone"])}">{e(k["phone"])}</a></dd><dt>Email</dt><dd>{e(k["email"] or "chưa có")}</dd>'
@@ -194,7 +194,7 @@ class KolAdminMixin:
         return '<aside>' + ''.join(out) + '</aside>'
 
     def _kol_add(self):
-        return (f'<aside><div class="top"><h2>Thêm KOL</h2><a href="{ADMIN}/kol" aria-label="Đóng">{icon("close")}</a></div>'
+        return (f'<aside><div class="head"><h2>Thêm KOL</h2><a href="{ADMIN}/kol" aria-label="Đóng">{icon("close")}</a></div>'
                 f'<form method="post" action="{ADMIN}/kol/add"><label for="n1">Họ tên</label><input id="n1" name="name" required>'
                 '<label for="n2">Số điện thoại</label><input id="n2" name="phone" type="tel" required>'
                 '<label for="n3">Email, để tự gửi mã và link</label><input id="n3" name="email" type="email">'

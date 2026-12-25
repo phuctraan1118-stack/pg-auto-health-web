@@ -153,4 +153,4 @@ class TelegramMixin:
                    e(r['error'] or '') + (' Sẽ gửi lại.' if r['next_at'] < 1e12 else ' Đã thôi gửi lại.')) + '</small></li>'
                 for r in rows)
             out.append(f'<section class="card"><h2>Tin gần đây</h2><ul class="log">{items}</ul></section>')
-        return self._shell('Thông báo Telegram', '<div class="narrow">' + ''.join(out) + '</div>', 0, 'telegram')
+        return self._shell('Thông báo Telegram', '<div class="narrow">' + ''.join(out) + '</div>', 'links')

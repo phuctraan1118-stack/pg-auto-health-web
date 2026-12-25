@@ -29,8 +29,9 @@ WHY = 'Bạn nhận thư này vì đã mua bộ OBD của PG Auto Health. Vào n
 
 
 def read_env(path):
+    """path là tên file, hoặc số của file mà gui.sh đã mở sẵn bằng quyền root."""
     out = {}
-    with open(path, encoding='utf-8') as f:
+    with open(int(path) if path.isdigit() else path, encoding='utf-8') as f:
         for line in f:
             line = line.strip()
             if '=' in line and line[0] not in '#;':

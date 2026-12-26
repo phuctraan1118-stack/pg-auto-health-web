@@ -1316,6 +1316,9 @@ def make_handler(app):
                 action = path.rsplit('/', 1)[1]
                 target = app.tiktok_connect() if action == 'connect' else None
                 return self.send(303, None, extra={'Location': target or f'{pgah_channels.CHANNELS}?msg={quote(app.admin_channels_action(action, form))}'})
+            if path == f'{PREFIX}/admin/sales/cost':
+                back = {k: form[k] for k in ('range', 'from', 'to') if form.get(k)}
+                return self.send(303, None, extra={'Location': f'{PREFIX}/admin/sales?{urlencode({**back, "msg": app.sales_cost_action(form)})}'})
             if path == f'{PREFIX}/admin/telegram/test':
                 return self.send(303, None, extra={'Location': f'{PREFIX}/admin/telegram?msg={quote(app.telegram_test())}'})
             if path.startswith(f'{PREFIX}/admin/bank/'):

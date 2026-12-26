@@ -30,6 +30,11 @@ class HomeTests(test_ghtk.GhtkTests):
             return r.status, r.read(), r.headers
         return call
 
+    def test_purchase_price_post(self):
+        call = self.web(); form = {'cost': '180000', 'since': '2026-01-01', 'range': 'month'}
+        self.assertEqual(call('/sales/cost', form, origin='https://evil.example')[0], 403); call('/sales/cost', form, signed=False); self.assertEqual(self.app.unit_costs(), [])
+        st, _, h = call('/sales/cost', form); self.assertEqual(st, 303); self.assertIn('/admin/sales?range=month&msg=', h['Location']); self.assertEqual(self.app.unit_costs(), [['2026-01-01', 180000]])
+        self.assertIn('Đã lưu giá nhập 180.000đ', call('/sales?' + h['Location'].split('?')[1])[1].decode())
     def test_empty(self):
         page = self.app.admin_home_page()
         self.assertIn('Hôm nay đã xong việc', page); self.assertIn('Không còn việc nào chờ', page); self.assertIn('Chưa đếm', page)

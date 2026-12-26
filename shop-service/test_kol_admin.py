@@ -44,12 +44,36 @@ class KolAdminTests(unittest.TestCase):
         for q in ({'open': 'x', 'tab': 'zz'}, {'new': '1'}, {'msg': '<i>'}): self.assertNotIn('<i>', self.app.admin_kol_page(q))
     def test_next_pay_day(self):
         for a, b in (((2026, 12, 22), (2026, 12, 22)), ((2026, 12, 23), (2027, 1, 22)), ((2026, 1, 31), (2026, 2, 22))): self.assertEqual(pgah_kol.next_pay_day(date(*a)), date(*b))
+    def test_profit_uses_the_price_of_each_day(self):
+        self.order(2, 0, kol=None, fee=30000); self.order(1, 5, kol=None); self.order(1, 1, 'returned', kol=None, fee=20000)
+        page = self.app.admin_sales_page({}); self.assertIn('Còn lại sau các khoản trừ', page); self.assertNotIn('>Lãi<', page)
+        for bad in ('', '0', '-5', 'x', '1,5'): self.assertIn('Nhập giá nhập', self.app.sales_cost_action({'cost': bad, 'since': str(NOW.date())}))
+        self.assertIn('Chọn ngày', self.app.sales_cost_action({'cost': '5', 'since': 'x'})); self.assertEqual(self.app.unit_costs(), [])
+        old, new = NOW.date() - timedelta(days=30), NOW.date() - timedelta(days=2)
+        self.app.sales_cost_action({'cost': '150.000', 'since': str(old)}); self.app.sales_cost_action({'cost': '180.000đ', 'since': str(new)})
+        rest = 1047000 - round(698000 / 11) - round(349000 / 11) - 50000 - 2 * 180000 - 150000
+        page = self.app.admin_sales_page({'msg': '<x>'}); self.assertNotIn('<x>', page)
+        for want in ('−510.000đ', shop.money(rest), '<span>Lãi</span>', 'Giá nhập một bộ: 180.000đ', 'Tiền nhập</th>'): self.assertIn(want, page)
+        self.assertEqual(pgah_sales.cost_on(self.app.unit_costs(), old - timedelta(days=400)), 150000)
+        z = zipfile.ZipFile(io.BytesIO(self.app.sales_xlsx({})[1])); s1, s2 = (z.read(f'xl/worksheets/sheet{i}.xml').decode() for i in (1, 2))
+        self.assertIn('<f>SUM(L2:L3)</f><v>510000</v>', s1); self.assertIn('<f>SUM(M2:M3)</f>', s1); self.assertNotIn('Lãi', s2)
+        self.app.sales_cost_action({'drop': '1', 'since': str(new)}); self.assertEqual(self.app.unit_costs(), [[str(old), 150000]])
+    def test_periods_compared(self):
+        e = pgah_sales.earlier; d = date
+        self.assertEqual(e(d(2026, 3, 1), d(2026, 3, 31), 'month'), (d(2026, 2, 1), d(2026, 2, 28)))
+        self.assertEqual(e(d(2026, 12, 1), d(2026, 12, 26), 'month'), (d(2026, 11, 1), d(2026, 11, 26)))
+        self.assertEqual(e(d(2026, 2, 1), d(2026, 2, 28), 'last'), (d(2026, 1, 1), d(2026, 1, 31)))
+        self.assertEqual(e(d(2028, 1, 1), d(2028, 2, 29), 'year'), (d(2027, 1, 1), d(2027, 2, 28)))
+        self.assertEqual(e(d(2026, 1, 5), d(2026, 1, 5), 'today'), (d(2026, 1, 4), d(2026, 1, 4)))
+        self.assertEqual(e(d(2026, 1, 1), d(2026, 1, 10), 'custom'), (d(2025, 12, 22), d(2025, 12, 31)))
+        self.assertEqual(len(pgah_sales.periods(d(2026, 1, 31), d(2026, 12, 26), True)), 12)
+        for q in ({}, {'range': 'today'}, {'range': 'year'}, {'from': '2026-01-01', 'to': '2026-01-01'}): self.assertIn('Chưa có đơn nào', self.app.admin_sales_page(q))
     def test_sales_page_and_excel(self):
         self.order(2, 0, 'done', done=0, fee=30000); self.order(1, 2, kol=None); self.order(1, 1, 'returned', fee=20000); self.order(5, 40, kol=None)
         page = self.app.admin_sales_page({})
         rest = 1012100 - round(663100 / 11) - round(349000 / 11) - 50000 - 99465
-        for want in ('1.012.100đ', '3 bộ trong 2 đơn', '−50.000đ', '−99.465đ', shop.money(rest), 'Không tính 1 đơn'): self.assertIn(want, page)
-        self.assertIn('8 bộ trong', self.app.admin_sales_page({'from': str(NOW.date() - timedelta(days=90)), 'to': str(NOW.date())}))
+        for want in ('1.012.100đ', '<span>Số đơn</span><b>2</b>', '<span>Số bộ</span><b>3</b>', '−50.000đ', '−99.465đ', shop.money(rest), 'Không tính 1 đơn'): self.assertIn(want, page)
+        self.assertIn('<span>Số bộ</span><b>8</b>', self.app.admin_sales_page({'from': str(NOW.date() - timedelta(days=90)), 'to': str(NOW.date())}))
         self.app.admin_sales_page({'from': 'x', 'to': '<'}); self.app.admin_sales_page({'range': 'last'})
         name, data = self.app.sales_xlsx({}); self.assertTrue(name.endswith('.xlsx')); z = zipfile.ZipFile(io.BytesIO(data)); self.assertIsNone(z.testzip())
         s1, s2 = (z.read(f'xl/worksheets/sheet{i}.xml').decode() for i in (1, 2)); self.assertIn('<f>SUM(D2:D3)</f><v>1012100</v>', s1); self.assertIn('Trả hàng', s2); self.assertNotIn('PG00000003', s1)

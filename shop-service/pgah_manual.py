@@ -119,6 +119,7 @@ class ManualMixin:
         t = self.totals(1)
         more = {'label', 'note'} & (set(errors) | {k for k in ('label', 'note') if f[k]})
         main = ('<header><div><h1>Thêm đơn</h1><p>Dán tin nhắn Zalo của khách, hệ thống tự điền.</p></div></header>'
+                + self.new_order_tabs('zalo')
                 + ('<div class="msg note" role="alert">' + e(errors.get('code') or 'Chưa lưu đơn. Xem lại ô có dòng chữ đỏ.') + '</div>' if errors else '')
                 + f'<form class="new" method="post" action="{ADMIN}/new" data-price="{self.cfg.price}" data-ship="{t["shipping_fee"] or 0}"><input type="hidden" name="code" value="{e(f["code"])}">'
                 '<section class="card"><div class="grid"><div class="f-note"><label for="n-paste">Tin nhắn của khách</label>'

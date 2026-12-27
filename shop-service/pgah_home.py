@@ -33,7 +33,7 @@ class HomeMixin:
         """Orders and KOLs waiting for the owner. No network."""
         with self.store.connect() as db:
             rows = db.execute("SELECT * FROM orders WHERE status IN ('paid','cod') AND fulfilment IN ('new','shipped') ORDER BY created_at").fetchall()
-            out = {'ship': [], 'locked': [], 'trouble': [], 'stock': self.stock_left(db)}
+            out = {'ship': [], 'hand': [], 'locked': [], 'trouble': [], 'stock': self.stock_left(db)}
             for r in rows:
                 b = bucket(r)
                 if b == 'ship':
@@ -42,8 +42,8 @@ class HomeMixin:
                         out['locked'].append((r, review))
                     else:
                         out['ship'].append(r)
-                elif b == 'trouble':
-                    out['trouble'].append(r)
+                elif b in ('trouble', 'hand'):
+                    out[b].append(r)
             out['kol'] = db.execute("SELECT * FROM kols WHERE status='pending' ORDER BY id").fetchall()
             since = (datetime.now(VN) - timedelta(days=MAIL_DAYS)).isoformat(timespec='seconds')
             out['mails'] = db.execute("SELECT m.kind, o.code, o.name FROM mail_log m JOIN orders o ON o.code=m.code WHERE m.sent_at IS NULL AND m.next_at IS NULL"
@@ -78,6 +78,10 @@ class HomeMixin:
             text = self.fee_text(rows) if self.cfg.ghtk_ready else ''
             out.append(('truck', '', many, text, link('Xem đơn', order(w['ship'][0]) if n == 1 else f'{ADMIN}?tab=todo')
                         + (link('Gửi hàng' if n == 1 else 'Gửi tất cả' if n <= MAX_BULK else f'Gửi {MAX_BULK} đơn đầu', href, '') if self.cfg.ghtk_ready else '')))
+        for r in w['hand'][:EACH]:
+            out.append(('store', 'wait', f'Đơn TikTok chờ giao cho {r["carrier"]}', f'<p>{e(r["code"])}, {r["qty"]} bộ, mã vận đơn {e(r["carrier_code"])}.</p>',
+                        link('Xem đơn', order(r)) + self.tiktok_step(r, 'shipped', 'Đã đưa cho hãng', back='home')))
+        more(w['hand'], 'đơn TikTok chờ giao')
         for r, v in w['locked'][:EACH]:
             place = lambda ward: ', '.join(x for x in (v['order']['address'], ward, v['order']['province']) if x)
             ward = v['choices'][0][1]
@@ -127,7 +131,7 @@ class HomeMixin:
         month = [x for x in month if x[1].month == today.month]
         with self.store.connect() as db:
             new = db.execute("SELECT COUNT(*) FROM orders WHERE status IN ('paid','cod') AND fulfilment<>'cancelled' AND substr(created_at,1,10)=?", (today.isoformat(),)).fetchone()[0]
-            cod = db.execute("SELECT COALESCE(SUM(amount),0) FROM orders WHERE status='cod' AND fulfilment IN ('new','shipped')").fetchone()[0]
+            cod = db.execute("SELECT COALESCE(SUM(amount),0) FROM orders WHERE status='cod' AND method<>'tiktok' AND fulfilment IN ('new','shipped')").fetchone()[0]
             sent = db.execute("SELECT * FROM orders WHERE ship_label IS NOT NULL OR fulfilment IN ('shipped','done') ORDER BY COALESCE(ship_created_at,updated_at) DESC LIMIT 4").fetchall()
         out = [f'<header><div><h1>{f"Hôm nay có {len(tasks)} việc cần làm" if tasks else "Hôm nay đã xong việc"}</h1>'
                f'<p>{WEEKDAYS[today.weekday()]}, {today:%d/%m/%Y}</p></div></header>']

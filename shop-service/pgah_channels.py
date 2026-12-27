@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS channel_skus (
 );
 """
 
-WEB_TAKEN = "SELECT COALESCE(SUM(qty),0) FROM orders WHERE status IN ('paid','cod') AND fulfilment<>'cancelled'"
+HAND = 'hand'                      # sku_id in stock_holds of TikTok orders typed in by the owner, see pgah_ttorder
+WEB_TAKEN = "SELECT COALESCE(SUM(qty),0) FROM orders WHERE method<>'tiktok' AND status IN ('paid','cod') AND fulfilment<>'cancelled'"
 
 
 def to_price(value):
@@ -97,8 +98,14 @@ class ChannelsMixin:
     def _taken(self, db, count):
         """Kits taken since the count, by channel."""
         return {'web': db.execute(WEB_TAKEN).fetchone()[0] - count['web'],
-                'tiktok': db.execute('SELECT COALESCE(SUM(qty-base),0) FROM stock_holds WHERE sku_id IN'
-                                     ' (SELECT sku_id FROM channel_skus WHERE linked=1)').fetchone()[0]}
+                'tiktok': db.execute('SELECT COALESCE(SUM(qty-base),0) FROM stock_holds WHERE sku_id=? OR sku_id IN'
+                                     ' (SELECT sku_id FROM channel_skus WHERE linked=1)', (HAND,)).fetchone()[0]}
+
+    @staticmethod
+    def tiktok_counted(db, ref):
+        """The row of this TikTok order that the connection keeps and the shared count uses, or None."""
+        return db.execute('SELECT ref FROM stock_holds WHERE ref LIKE ? AND sku_id IN (SELECT sku_id FROM channel_skus WHERE linked=1) ORDER BY ref',
+                          (ref + ':%',)).fetchone()
 
     def stock_left(self, db):
         """Kits that can still be sold (may be negative), or None while the owner has not counted."""
@@ -141,6 +148,11 @@ class ChannelsMixin:
         with self.store.connect() as db:                # only after every page was read
             db.executemany('INSERT INTO stock_holds(ref,sku_id,qty,base) VALUES(?,?,?,?)'
                            ' ON CONFLICT(ref) DO UPDATE SET qty=excluded.qty', rows)
+            for hand in db.execute('SELECT * FROM stock_holds WHERE sku_id=?', (HAND,)).fetchall():
+                same = self.tiktok_counted(db, hand['ref'].partition(':')[0])
+                if same:                                # from now on TikTok says what this order takes
+                    db.execute('UPDATE stock_holds SET base=? WHERE ref=?', (hand['base'], same['ref']))
+                    db.execute('DELETE FROM stock_holds WHERE ref=?', (hand['ref'],))
             self._keep(db, 'tiktok_orders', started)
 
     def _pull_products(self):
@@ -277,12 +289,12 @@ class ChannelsMixin:
     def _forget_shop(self):
         with self.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            count = self._setting(db, 'stock')
-            if count is not None:                       # TikTok sales so far stay off the shared number
-                count['n'] -= self._taken(db, count)['tiktok']
-                self._keep(db, 'stock', count)
-            db.execute("DELETE FROM stock_holds")
+            count, left = self._setting(db, 'stock'), self.stock_left(db)
+            db.execute('DELETE FROM stock_holds WHERE sku_id<>?', (HAND,))
             db.execute('DELETE FROM channel_skus')
+            if count is not None:                       # TikTok sales so far stay off the shared number
+                count['n'] += left - self.stock_left(db)
+                self._keep(db, 'stock', count)
             db.execute("DELETE FROM settings WHERE key IN ('tiktok_orders','tiktok_sync')")
 
     def admin_channels_action(self, action, form):
@@ -407,12 +419,13 @@ class ChannelsMixin:
 
     def _tiktok_card(self, sync, rows, left):
         e, head = html.escape, '<section class="card"><h2>TikTok Shop</h2>'
+        add = f'<p>Trong lúc chưa nối, nhập từng đơn TikTok bằng tay để trừ tồn kho.</p><a class="btn soft" href="{ADMIN}/new/tiktok">Nhập đơn TikTok</a>'
         if not self.tiktok.app_ready:
             return (head + '<p>Chưa nối. Cần tài khoản nhà phát triển TikTok Shop, đăng ký được sau khi TikTok duyệt hồ sơ doanh nghiệp.</p>'
-                    '<p>Khi đã có khóa ứng dụng, chạy <code>sudo python3 /opt/pgah-shop/nhap-tiktok.py</code> trên máy chủ. Khóa chỉ lưu trên máy chủ.</p></section>')
+                    '<p>Khi đã có khóa ứng dụng, chạy <code>sudo python3 /opt/pgah-shop/nhap-tiktok.py</code> trên máy chủ. Khóa chỉ lưu trên máy chủ.</p>' + add + '</section>')
         if not self.tiktok.ready:
             return (head + '<p>Đã có khóa ứng dụng. Bấm nút dưới, đăng nhập tài khoản người bán rồi đồng ý trên trang TikTok.</p>'
-                    + self._form('connect', 'Nối TikTok Shop', cls='main') + '</section>')
+                    + self._form('connect', 'Nối TikTok Shop', cls='main') + add + '</section>')
         out = ['<section class="card rows"><div class="bar"><div><h2>TikTok Shop</h2><small>' + e(self.tiktok.shop_name) + '. '
                + (f'Cập nhật {e(when(sync["at"]))}, tự cập nhật mỗi {SYNC_SECONDS // 60} phút' if sync else 'Chưa cập nhật lần nào') + '</small></div>'
                + self._form('sync', 'Cập nhật ngay') + '</div>']

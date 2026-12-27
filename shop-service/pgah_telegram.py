@@ -105,7 +105,7 @@ class TelegramMixin:
         with self.store.connect() as db:
             since = db.execute("SELECT value FROM settings WHERE key='telegram_since'").fetchone()
             rows = db.execute("SELECT o.*, COALESCE(t.tries,0) AS tries FROM orders o LEFT JOIN telegram_log t ON t.code=o.code"
-                              " WHERE o.status='paid' AND o.paid_at>=? AND t.sent_at IS NULL AND COALESCE(t.next_at,0)<=?"
+                              " WHERE o.status='paid' AND o.method<>'tiktok' AND o.paid_at>=? AND t.sent_at IS NULL AND COALESCE(t.next_at,0)<=?"
                               ' ORDER BY o.paid_at', (max(oldest, since['value'] if since else ''), time.time())).fetchall()
         for row in rows:
             tries, sent, error, again = row['tries'] + 1, None, None, 0

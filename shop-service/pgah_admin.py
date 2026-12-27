@@ -42,7 +42,7 @@ SHIP_COLUMNS = {
     'ship_cod': 'INTEGER',     # what the courier collects from the buyer
     'ship_seen': 'TEXT',       # ship_status_at of the delivery problem the owner has dealt with
 }
-TABS = (('todo', 'Cần xử lý', ('trouble', 'ship')), ('run', 'Đang giao', ('label', 'moving')), ('done', 'Đã giao', ('done',)),
+TABS = (('todo', 'Cần xử lý', ('trouble', 'hand', 'ship')), ('run', 'Đang giao', ('label', 'moving')), ('done', 'Đã giao', ('done',)),
         ('unpaid', 'Chưa thanh toán', ('unpaid',)), ('closed', 'Hủy, hoàn, bỏ dở', ('closed', 'dropped')))
 TAB_OF = {b: tab for tab, _, buckets in TABS for b in buckets}       # links and redirects name the bucket
 FULFILMENT_VI = {'new': 'Chưa gửi', 'shipped': 'Đang giao', 'done': 'Đã giao',
@@ -98,6 +98,8 @@ def bucket(r):
         return 'label'
     if r['fulfilment'] == 'shipped':
         return 'moving'
+    if r['method'] == 'tiktok':
+        return 'hand'              # packed by us, sent by TikTok's courier
     if r['status'] in PAYABLE:
         return 'ship'
     if r['status'] == 'pending':
@@ -118,7 +120,7 @@ def same_name(theirs, ours):
 
 def order_matches(r, q):
     digits = PHONE_DIGITS.sub('', q)
-    return plain(q) in plain(f'{r["code"]} {r["name"]} {r["ship_label"] or ""}') or (len(digits) >= 4 and digits in r['phone'])
+    return plain(q) in plain(f'{r["code"]} {r["name"]} {r["ship_label"] or ""} {r["channel_ref"] or ""} {r["carrier_code"] or ""}') or (len(digits) >= 4 and digits in r['phone'])
 
 
 def plain(text):
@@ -128,6 +130,8 @@ def plain(text):
 
 
 def paid_text(r):
+    if r['method'] == 'tiktok':
+        return 'Qua TikTok' if r['status'] == 'paid' else 'TikTok thu hộ'
     if r['status'] == 'paid':
         return {'bank': 'Chuyển khoản', 'momo': 'MoMo', 'cod': 'COD đã thu'}.get(r['method'], r['method'])
     return 'COD chưa thu' if r['status'] == 'cod' else 'Chưa trả tiền'
@@ -208,6 +212,8 @@ class AdminMixin:
             return False, f'Không tìm thấy đơn {code}.'
         if r['ship_label']:
             return False, f'{code} đã có vận đơn {r["ship_label"]}.'
+        if r['method'] == 'tiktok':
+            return False, f'{code} là đơn TikTok, hãng của TikTok giao, không gửi GHTK.'
         if r['status'] not in PAYABLE or r['fulfilment'] != 'new':
             return False, f'{code} không ở mục Cần gửi.'
         if not r['ship_state']:          # an unclear earlier attempt is only asked about again
@@ -407,7 +413,7 @@ class AdminMixin:
         r = self.order_row(code)
         if r is None or not LABEL_RE.match(label):
             return False, 'Mã vận đơn chưa đúng.'
-        if r['ship_label'] or r['status'] not in PAYABLE or r['fulfilment'] not in ('new', 'shipped'):
+        if r['ship_label'] or r['method'] == 'tiktok' or r['status'] not in PAYABLE or r['fulfilment'] not in ('new', 'shipped'):
             return False, f'{code} không gắn thêm vận đơn được.'
         error, label, status, fee, collect = self._label_lookup(code, r, label, self.collect(r), force)
         if error:
@@ -538,7 +544,7 @@ class AdminMixin:
         base = html.escape(self.cfg.public_base)
         work = self.work()
         todo = len(self.tasks(work))
-        orders = len(work['ship']) + len(work['locked']) + len(work['trouble'])
+        orders = len(work['ship']) + len(work['hand']) + len(work['locked']) + len(work['trouble'])
         kol = len(work['kol'])
         pages = {'home': (ADMIN, 'home', 'Hôm nay', todo), 'orders': (f'{ADMIN}?tab=todo', 'orders', 'Đơn hàng', orders),
                  'users': (f'{ADMIN}/users', 'user', 'Người dùng app', 0), 'kol': (f'{ADMIN}/kol', 'kol', 'KOL', kol),
@@ -609,6 +615,8 @@ class AdminMixin:
         e = html.escape
         b, code = bucket(r), e(r['code'])
         go = lambda text: f'<a class="btn" href="{ADMIN}?tab={b}&amp;open={code}">{text}</a>'
+        if b == 'hand':
+            return go('Xem đơn')
         if b == 'ship' and self.address_review(r)['locked']:
             return go('Duyệt địa chỉ')
         if b == 'ship':
@@ -620,6 +628,8 @@ class AdminMixin:
     def _status(self, r):
         """(tone, text); a longer note follows ': '."""
         b, tone, text = bucket(r), '', ''
+        if b == 'hand':
+            return 'wait', f'Chờ giao cho {r["carrier"]}'
         if b == 'ship':
             tone, text = 'wait', 'Chờ duyệt địa chỉ' if self.address_review(r)['locked'] else 'Cần gửi'
         elif b in ('label', 'moving', 'trouble'):
@@ -676,6 +686,8 @@ class AdminMixin:
                 f'value="{html.escape(code)}">{inner}<button class="{cls}">{button}</button></form>')
 
     def _panel(self, r, weight_arg=None, back=ADMIN, edit=False):
+        if r['method'] == 'tiktok':
+            return self.tiktok_panel(r, back)
         e = html.escape
         code, b = r['code'], bucket(r)
         addr = pgah_email.address(r)

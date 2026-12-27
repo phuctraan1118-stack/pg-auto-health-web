@@ -73,6 +73,7 @@ import pgah_ui
 import pgah_email
 import pgah_ghtk
 import pgah_tiktok
+import pgah_ttorder
 
 VN = timezone(timedelta(hours=7))
 PREFIX = '/api/shop'
@@ -226,7 +227,7 @@ CREATE TABLE IF NOT EXISTS orders (
   province TEXT NOT NULL,
   note TEXT,
   ip TEXT,
-  method TEXT NOT NULL DEFAULT 'momo',  -- momo | bank | cod
+  method TEXT NOT NULL DEFAULT 'momo',  -- momo | bank | cod | tiktok
   momo_request_id TEXT,
   momo_pay_url TEXT,
   momo_trans_id TEXT,
@@ -307,6 +308,10 @@ class Store:
             for name, kind in pgah_admin.SHIP_COLUMNS.items():
                 if name not in columns:
                     db.execute(f'ALTER TABLE orders ADD COLUMN {name} {kind}')
+            for name, kind in pgah_ttorder.COLUMNS.items():
+                if name not in columns:
+                    db.execute(f'ALTER TABLE orders ADD COLUMN {name} {kind}')
+            db.execute(pgah_ttorder.INDEX)
             kol_columns = {r['name'] for r in db.execute('PRAGMA table_info(kols)')}
             for name in pgah_kol.KOL_COLUMNS:
                 if name not in kol_columns:
@@ -521,7 +526,8 @@ def build_message(subject, text, html_body, to, reply_to=None):
 class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixin,
           pgah_review.ReviewMixin, pgah_mail.MailMixin, pgah_login.LoginMixin,
           pgah_kol.KolAdminMixin, pgah_sales.SalesMixin, pgah_users.UsersMixin,
-          pgah_manual.ManualMixin, pgah_channels.ChannelsMixin, pgah_home.HomeMixin):
+          pgah_manual.ManualMixin, pgah_channels.ChannelsMixin, pgah_home.HomeMixin,
+          pgah_ttorder.TikTokOrderMixin):
     def __init__(self, cfg):
         self.cfg = cfg
         self.store = Store(cfg.db_path)
@@ -801,6 +807,7 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
             self.store.event(db, code, 'fulfilment', value)
             if cur.rowcount == 1:
                 self.cod_sync(db, code)
+                self.tiktok_hold(db, code)
             return cur.rowcount == 1
 
     # ------------------------------------------------------------ KOL affiliate
@@ -1177,7 +1184,7 @@ def make_handler(app):
                     return self.send(303, None, extra={'Location': pgah_login.login_url(self.path)})
                 return self.send(200, app.admin_kol_page(self.query()),
                                  'text/html; charset=utf-8')
-            if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/new', f'{PREFIX}/admin/ship', f'{PREFIX}/admin/bank',
+            if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/new', pgah_ttorder.NEW, f'{PREFIX}/admin/ship', f'{PREFIX}/admin/bank',
                         f'{PREFIX}/admin/telegram', f'{PREFIX}/admin/users', pgah_channels.CHANNELS, pgah_tiktok.CALLBACK, f'{PREFIX}/admin/sales', f'{PREFIX}/admin/sales.xlsx',
                         f'{PREFIX}/admin/search', f'{PREFIX}/admin/settings', f'{PREFIX}/admin/fees') \
                     or path.startswith(f'{PREFIX}/admin/label/'):
@@ -1198,6 +1205,8 @@ def make_handler(app):
                     return self.send(200, app.fees_json(parse_qs(urlsplit(self.path).query).get('code', [])))
                 if path.endswith('/new'):
                     return self.send(200, app.admin_manual_page(), 'text/html; charset=utf-8')
+                if path == pgah_ttorder.NEW:
+                    return self.send(200, app.admin_tiktok_order_page(), 'text/html; charset=utf-8')
                 if path == pgah_tiktok.CALLBACK:
                     from urllib.parse import quote
                     return self.send(303, None, extra={'Location': f'{pgah_channels.CHANNELS}?msg={quote(app.tiktok_callback(self.query()))}'})
@@ -1307,8 +1316,8 @@ def make_handler(app):
                 target = {k: form['back_' + k][:100] for k in ('q', 'tab', 'page') if form.get('back_' + k)}
                 target.update(open=form.get('uid', '')[:128], msg=app.admin_users_action(path.rsplit('/', 1)[1], form))
                 return self.send(303, None, extra={'Location': pgah_users.USERS + '?' + urlencode(target)})
-            if path == f'{PREFIX}/admin/new':
-                target, page = app.admin_manual_save(form)
+            if path in (f'{PREFIX}/admin/new', pgah_ttorder.NEW):
+                target, page = (app.admin_tiktok_order_save if path == pgah_ttorder.NEW else app.admin_manual_save)(form)
                 if page:
                     return self.send(200, page, 'text/html; charset=utf-8')
                 return self.send(303, None, extra={'Location': target})

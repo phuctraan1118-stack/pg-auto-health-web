@@ -56,7 +56,7 @@ class KolAdminTests(unittest.TestCase):
         for want in ('−510.000đ', shop.money(rest), '<span>Lãi</span>', 'Giá nhập một bộ: 180.000đ', 'Tiền nhập</th>'): self.assertIn(want, page)
         self.assertEqual(pgah_sales.cost_on(self.app.unit_costs(), old - timedelta(days=400)), 150000)
         z = zipfile.ZipFile(io.BytesIO(self.app.sales_xlsx({})[1])); s1, s2 = (z.read(f'xl/worksheets/sheet{i}.xml').decode() for i in (1, 2))
-        self.assertIn('<f>SUM(L2:L3)</f><v>510000</v>', s1); self.assertIn('<f>SUM(M2:M3)</f>', s1); self.assertNotIn('Lãi', s2)
+        self.assertIn('<f>SUM(M2:M3)</f><v>510000</v>', s1); self.assertIn('<f>SUM(N2:N3)</f>', s1); self.assertNotIn('Lãi', s2)
         self.app.sales_cost_action({'drop': '1', 'since': str(new)}); self.assertEqual(self.app.unit_costs(), [[str(old), 150000]])
     def test_periods_compared(self):
         e = pgah_sales.earlier; d = date

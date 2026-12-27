@@ -9,6 +9,7 @@ from xml.sax.saxutils import escape
 from pgah_admin import ADMIN, VN, money, now_iso
 from pgah_channels import whole
 from pgah_icons import icon
+from pgah_ttorder import kept
 
 VOID = ('cancelled', 'returned')
 MONTHS_FROM_DAYS = 62     # longer ranges are drawn by month
@@ -197,8 +198,9 @@ class SalesMixin:
         f = {'total': sum(r['amount'] for r, _, _ in good), 'units': sum(r['qty'] for r, _, _ in good), 'orders': len(good),
              'vat': sum(r['vat_amount'] for r, _, _ in good), 'kol': sum(c for _, _, c in good),
              'ship': sum(r['ship_fee'] or 0 for r, _, _ in sales),       # a returned parcel still cost its fee
+             'fee': sum(kept(r) for r, _, _ in good),
              'cost': sum(r['qty'] * cost_on(costs, day) for r, day, _ in good)}
-        f['rest'] = f['total'] - f['vat'] - f['ship'] - f['kol'] - f['cost']
+        f['rest'] = f['total'] - f['vat'] - f['ship'] - f['kol'] - f['fee'] - f['cost']
         f['each'] = f['total'] // f['orders'] if good else 0
         return f
 
@@ -219,7 +221,8 @@ class SalesMixin:
         with self.store.connect() as db:
             typed = {r['code'] for r in db.execute("SELECT DISTINCT code FROM events WHERE kind='created_by_hand'")}
             placed = [r for r in db.execute("SELECT code, status, amount, fulfilment FROM orders WHERE substr(created_at,1,10) BETWEEN ? AND ?", (a.isoformat(), b.isoformat())) if r['code'] not in typed]
-            waiting, owed = db.execute("SELECT COUNT(*), COALESCE(SUM(amount),0) FROM orders WHERE status='cod' AND fulfilment IN ('new','shipped')").fetchone()
+            tiktok = db.execute("SELECT COUNT(*) FROM orders WHERE status='cod' AND method='tiktok' AND fulfilment IN ('new','shipped')").fetchone()[0]
+            waiting, owed = db.execute("SELECT COUNT(*), COALESCE(SUM(amount),0) FROM orders WHERE status='cod' AND method<>'tiktok' AND fulfilment IN ('new','shipped')").fetchone()
             kols = {k['code']: k['name'] for k in db.execute('SELECT code, name FROM kols WHERE code IS NOT NULL')}
 
         out = [f'<header><div><h1>Doanh thu</h1><p>{span(a, b)}, so với {span(pa, pb)}</p></div>'
@@ -245,6 +248,8 @@ class SalesMixin:
         notes = []
         if waiting:
             notes.append(f'Chưa tính {waiting} đơn COD chưa giao xong, tổng {money(owed)}. Tiền tự vào đây khi GHTK báo đã giao.')
+        if tiktok:
+            notes.append(f'Chưa tính {tiktok} đơn TikTok chưa giao xong. Tiền vào đây khi bấm Khách đã nhận hàng ở trang đơn.')
         if void:
             notes.append(f'Không tính {len(void)} đơn đã hủy hoặc trả hàng, tổng {money(sum(r["amount"] for r, _, _ in void))}. '
                          'Các đơn này nằm ở trang tính thứ hai trong tệp Excel.')
@@ -264,6 +269,8 @@ class SalesMixin:
 
         steps = [('Khách đã trả', now['total'], 'Đã gồm VAT'), ('VAT trong đó', -now['vat'], 'Phần thuế trong giá bán'),
                  ('Phí GHTK', -now['ship'], 'Theo vận đơn tạo từ trang này'), ('Hoa hồng KOL', -now['kol'], 'Gồm cả phần chưa đến kỳ trả')]
+        if now['fee']:
+            steps.append(('Phí TikTok', -now['fee'], 'Phần TikTok giữ lại, theo số ước tính lúc nhập đơn'))
         if costs:
             steps.append(('Tiền nhập hàng', -now['cost'], f'{now["units"]} bộ đã bán'))
         split = ('<section class="card"><h2>Tiền thu được chia ra</h2><table class="sums"><tbody>' + ''.join(
@@ -287,8 +294,8 @@ class SalesMixin:
             for r, _, _ in good:
                 g.setdefault(name(r), []).append(r)
             return g
-        where = group(lambda r: 'Zalo và điện thoại' if r['code'] in typed else 'Website, qua KOL' if r['kol_code'] else 'Website')
-        pay = group(lambda r: {'momo': 'MoMo', 'cod': 'Thu khi giao (COD)'}.get(r['method'], 'Chuyển khoản'))
+        where = group(lambda r: 'TikTok Shop' if r['method'] == 'tiktok' else 'Zalo và điện thoại' if r['code'] in typed else 'Website, qua KOL' if r['kol_code'] else 'Website')
+        pay = group(lambda r: {'momo': 'MoMo', 'cod': 'Thu khi giao (COD)', 'tiktok': 'TikTok thu hộ'}.get(r['method'], 'Chuyển khoản'))
         paid = [r for r in placed if r['status'] in ('paid', 'cod')]
         left = [r for r in placed if r['status'] not in ('paid', 'cod')]
         web = ('<section class="card"><h2>Khách đặt trên website</h2>' + (
@@ -297,7 +304,7 @@ class SalesMixin:
             f'<dl><dt>Đã đặt</dt><dd>{len(placed)} đơn</dd><dt>Đã trả tiền</dt><dd>{len(paid)} đơn</dd><dt>Chưa trả hoặc bỏ dở</dt><dd>{len(left)} đơn, {money(sum(r["amount"] for r in left))}</dd></dl>'
             if placed else '<p class="none">Chưa có khách đặt trong kỳ này.</p>') + '</section>')
         none = 'Chưa có đơn nào trong kỳ này.'
-        out.append('<div class="duo">' + split + shares('Bán được ở đâu', where, none, 'Đơn TikTok Shop xem trên TikTok, chưa tính ở đây.') + '</div>')
+        out.append('<div class="duo">' + split + shares('Bán được ở đâu', where, none, 'Đơn TikTok chỉ tính khi đã nhập vào trang này và khách đã nhận hàng.') + '</div>')
         out.append('<div class="three">' + web + shares('Cách khách trả tiền', pay, none) + shares('Tỉnh, thành mua nhiều', group(lambda r: r['province']), none) + '</div>')
 
         coms = {}
@@ -313,8 +320,8 @@ class SalesMixin:
         full = [x for x in reversed(rows) if x[1]['orders'] or x[1]['ship']]
         if full:
             line = lambda name, f, cls='': (f'<tr{cls}><td>{name}</td><td>{f["orders"]}</td><td>{f["units"]}</td><td><b>{num(f["total"])}</b></td><td class="hs">{num(-f["vat"])}</td><td class="hs">{num(-f["ship"])}</td>'
-                                            f'<td class="hs">{num(-f["kol"])}</td>' + (f'<td class="hs">{num(-f["cost"])}</td>' if costs else '') + f'<td><b>{num(f["rest"])}</b></td></tr>')
-            out.append(f'<section class="list"><h2>Chi tiết từng {unit}</h2><div class="scroll" tabindex="0" role="region" aria-label="Chi tiết từng {unit}"><table class="wide"><thead><tr><th>{unit.capitalize()}</th><th>Đơn</th><th>Bộ</th><th>Khách đã trả</th><th class="hs">VAT</th><th class="hs">Phí GHTK</th><th class="hs">Hoa hồng</th>{"<th class=hs>Tiền nhập</th>" if costs else ""}<th>{rest}</th></tr></thead><tbody>'
+                                            f'<td class="hs">{num(-f["kol"])}</td>' + (f'<td class="hs">{num(-f["fee"])}</td>' if now['fee'] else '') + (f'<td class="hs">{num(-f["cost"])}</td>' if costs else '') + f'<td><b>{num(f["rest"])}</b></td></tr>')
+            out.append(f'<section class="list"><h2>Chi tiết từng {unit}</h2><div class="scroll" tabindex="0" role="region" aria-label="Chi tiết từng {unit}"><table class="wide"><thead><tr><th>{unit.capitalize()}</th><th>Đơn</th><th>Bộ</th><th>Khách đã trả</th><th class="hs">VAT</th><th class="hs">Phí GHTK</th><th class="hs">Hoa hồng</th>{"<th class=hs>Phí TikTok</th>" if now["fee"] else ""}{"<th class=hs>Tiền nhập</th>" if costs else ""}<th>{rest}</th></tr></thead><tbody>'
                        + ''.join(line(f'{s:%m/%Y}' if monthly else f'{DAYS[s.weekday()]}, {dm(s)}', f) for s, f, _ in full) + line('Tổng cộng', now, ' class="on"') + '</tbody></table></div></section>')
         return self._shell('Doanh thu', ''.join(out), 'sales')
 
@@ -338,7 +345,7 @@ class SalesMixin:
     def sales_xlsx(self, query):
         """(file name, bytes) for the chosen range."""
         a, b, _ = pick_range(query, datetime.now(VN).date())
-        head = ['Mã đơn', 'Ngày trả tiền', 'Số bộ', 'Khách trả (gồm VAT)', 'Trước VAT', 'VAT', 'Cách trả', 'Phí GHTK', 'Mã KOL', 'Hoa hồng KOL', 'Tình trạng giao']
+        head = ['Mã đơn', 'Ngày trả tiền', 'Số bộ', 'Khách trả (gồm VAT)', 'Trước VAT', 'VAT', 'Cách trả', 'Phí GHTK', 'Phí TikTok', 'Mã KOL', 'Hoa hồng KOL', 'Tình trạng giao']
         state = {'new': 'Chưa gửi', 'shipped': 'Đang giao', 'done': 'Đã giao', 'cancelled': 'Đã hủy', 'returned': 'Trả hàng'}
 
         costs = self.unit_costs()
@@ -346,17 +353,17 @@ class SalesMixin:
         def sheet(items, profit=False):
             def extra(r, day, com):
                 cost = r['qty'] * cost_on(costs, day)
-                return [cost, r['amount'] - r['vat_amount'] - (r['ship_fee'] or 0) - com - cost] if profit else []
+                return [cost, r['amount'] - r['vat_amount'] - (r['ship_fee'] or 0) - kept(r) - com - cost] if profit else []
             rows = [head + (['Tiền nhập hàng', 'Lãi'] if profit else [])] + [[r['code'], day, r['qty'], r['amount'], r['amount'] - r['vat_amount'], r['vat_amount'],
-                              {'momo': 'MoMo', 'cod': 'COD' if r['status'] == 'paid' else 'COD, chưa thu'}.get(r['method'], 'Chuyển khoản'), r['ship_fee'] or 0, r['kol_code'] or '', com,
+                              {'momo': 'MoMo', 'cod': 'COD' if r['status'] == 'paid' else 'COD, chưa thu', 'tiktok': 'TikTok Shop'}.get(r['method'], 'Chuyển khoản'), r['ship_fee'] or 0, kept(r), r['kol_code'] or '', com,
                               state.get(r['fulfilment'], r['fulfilment'])] + extra(r, day, com) for r, day, com in items]
             if items:
                 last = len(rows)
-                rows.append(['Tổng cộng', ''] + [('sum', chr(65 + i), 2, last, sum(row[i] for row in rows[1:])) if i in (2, 3, 4, 5, 7, 9, 11, 12) else ''
+                rows.append(['Tổng cộng', ''] + [('sum', chr(65 + i), 2, last, sum(row[i] for row in rows[1:])) if i in (2, 3, 4, 5, 7, 8, 10, 12, 13) else ''
                                                  for i in range(2, len(rows[0]))])
             return rows
         sales = self._sales(a, b)
-        widths = (14, 14, 8, 20, 14, 12, 14, 12, 12, 14, 16, 16, 14)
+        widths = (14, 14, 8, 20, 14, 12, 14, 12, 12, 12, 14, 16, 16, 14)
         return f'doanh-thu-{a}-den-{b}.xlsx', xlsx([
             ('Đơn tính doanh thu', widths, sheet([x for x in sales if x[0]['fulfilment'] not in VOID], bool(costs))),
             ('Đơn hủy và trả hàng', widths, sheet([x for x in sales if x[0]['fulfilment'] in VOID]))])

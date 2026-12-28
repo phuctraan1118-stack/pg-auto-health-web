@@ -123,13 +123,13 @@ class PrinterTests(test_channels.ChannelTests):
         spec = importlib.util.spec_from_file_location('mac', Path(__file__).parent / 'in-nhan' / 'pgah-in-nhan.py'); mac = importlib.util.module_from_spec(spec)
         with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {'PGAH_BASE': self.web(), 'PGAH_HOME': d + '/h', 'PATH': d + ':' + os.environ['PATH']}):
             def tool(name, body): Path(d, name).write_text('#!/bin/sh\n' + body); os.chmod(Path(d, name), 0o755)
-            tool('lp', f'echo "$@" >> {d}/log; echo "request id is A318BT-7 (1 file(s))"'); tool('cancel', f'echo cancel $1 >> {d}/log'); tool('cupsenable', ''); tool('lpstat', 'echo "printer A318BT is idle."')
+            tool('lp', f'echo "$@" >> {d}/log; echo "request id is A318BT-7 (1 file(s))"'); tool('cancel', f'echo cancel $1 >> {d}/log'); tool('cupsenable', ''); state = lambda s: tool('ipptool', f'echo "        job-state (enum) = {s}"'); state('completed')
             spec.loader.exec_module(mac); mac.time = type('T', (), dict(vars(time), sleep=lambda s: None)); key = mac.token(create=True); self.assertEqual(os.stat(mac.KEY).st_mode & 0o777, 0o600); self.assertEqual(mac.token(create=True), key)
             self.assertEqual(mac.ask('next')[0], 401); self.app.admin_printer_action('allow', {'pair': hashlib.sha256(key.encode()).hexdigest(), 'name': 'Mac'}); self.assertEqual(mac.ask('next')[0], 204)
             self.app.admin_printer_action('test', {}); st, pdf, job = mac.ask('next'); self.assertEqual(mac.print_pdf(pdf), ''); mac.report(job, ''); self.assertIn('Nhãn thử đã in xong', self.app.admin_printer_page({}))
             self.assertIn('-d A318BT -n 1', Path(d, 'log').read_text())
-            mac.PRINT_SECONDS = .1; tool('lpstat', 'echo "A318BT-7 me 1024"'); self.assertIn('không trả lời', mac.print_pdf(pdf)); self.assertIn('cancel A318BT-7', Path(d, 'log').read_text())
-            tool('lpstat', '[ "$1" = -p ] && printf "printer A318BT disabled since x\\n\\tout of paper"; true'); self.assertIn('out of paper', mac.print_pdf(pdf)); tool('lp', 'echo no such printer >&2; exit 1'); self.assertIn('no such printer', mac.print_pdf(pdf))
+            mac.PRINT_SECONDS = .1; state('processing'); self.assertIn('không trả lời', mac.print_pdf(pdf)); self.assertIn('cancel A318BT-7', Path(d, 'log').read_text())
+            mac.PRINT_SECONDS = 60; state('aborted'); self.assertIn('Máy in không nhận', mac.print_pdf(pdf)); tool('ipptool', 'exit 1'); mac.PRINT_SECONDS = .1; self.assertIn('không trả lời', mac.print_pdf(pdf)); tool('lp', 'echo no such printer >&2; exit 1'); self.assertIn('no such printer', mac.print_pdf(pdf))
 
 
 base = test_channels.ChannelTests

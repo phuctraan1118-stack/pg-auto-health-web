@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import plistlib
+import re
 import secrets
 import shutil
 import subprocess
@@ -32,6 +33,16 @@ KEY = os.path.join(HOME, 'khoa')
 POLL_SECONDS = 8
 PRINT_SECONDS = 120
 MAX_LABEL = 5_000_000
+ASK_STATE = '''{
+  OPERATION Get-Job-Attributes
+  GROUP operation-attributes-tag
+  ATTR charset attributes-charset utf-8
+  ATTR naturalLanguage attributes-natural-language en
+  ATTR uri job-uri $uri
+  ATTR name requesting-user-name $user
+  ATTR keyword requested-attributes job-id,job-state
+}
+'''
 
 
 def say(text):
@@ -62,6 +73,16 @@ def ask(path, data=None):
         return exc.code, b'', ''
 
 
+def job_state(job):
+    """CUPS's word for one job: completed means the Mac sent all of it. '' when unknown."""
+    with tempfile.NamedTemporaryFile('w', suffix='.test') as f:
+        f.write(ASK_STATE)
+        f.flush()
+        out = run('ipptool', '-tv', 'ipp://localhost/jobs/' + job.rpartition('-')[2], f.name).stdout
+    found = re.findall(r'^\s*job-state \(enum\) = ([a-z-]+)\s*$', out, re.M)
+    return found[-1] if found else ''
+
+
 def print_pdf(pdf):
     """'' when the printer took the whole page, or what went wrong."""
     with tempfile.NamedTemporaryFile(suffix='.pdf') as f:
@@ -71,21 +92,19 @@ def print_pdf(pdf):
     if sent.returncode:
         return 'Mac không nhận lệnh in: ' + (sent.stderr.strip() or 'không rõ lý do')
     job = next((w for w in sent.stdout.split() if w.startswith(QUEUE + '-')), '')
-    end = time.time() + PRINT_SECONDS
+    end, state = time.time() + PRINT_SECONDS, ''
     while job and time.time() < end:
         time.sleep(2)
-        if job not in run('lpstat', '-o', QUEUE).stdout.split():
+        state = job_state(job)
+        if state in ('completed', 'aborted', 'canceled'):
             break
-    else:
-        if job:
-            run('cancel', job)
-        run('cupsenable', QUEUE)
-        return 'Máy in không trả lời. Bật máy in, kiểm tra giấy rồi in lại.'
-    state = run('lpstat', '-p', QUEUE).stdout
-    if 'disabled' in state:                  # CUPS stops a queue after an error
-        run('cupsenable', QUEUE)
-        return 'Máy in báo lỗi: ' + ' '.join(state.split('\n')[1:]).strip()[:120]
-    return ''
+    if state == 'completed':
+        return ''
+    if state not in ('aborted', 'canceled') and job:
+        run('cancel', job)
+    run('cupsenable', QUEUE)                 # CUPS may stop a queue after an error
+    return {'aborted': 'Máy in không nhận nhãn. Bật máy in, để gần máy Mac rồi in lại.', 'canceled': 'Lệnh in đã bị hủy trên máy Mac.'}.get(
+        state, 'Máy in không trả lời. Xem nhãn đã ra giấy chưa, rồi hãy in lại.')
 
 
 def report(job, error):

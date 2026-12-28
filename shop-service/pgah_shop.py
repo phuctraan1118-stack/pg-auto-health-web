@@ -230,7 +230,7 @@ CREATE TABLE IF NOT EXISTS orders (
   province TEXT NOT NULL,
   note TEXT,
   ip TEXT,
-  method TEXT NOT NULL DEFAULT 'momo',  -- momo | bank | cod | tiktok
+  method TEXT NOT NULL DEFAULT 'momo',  -- momo | bank | cod | tiktok | shopee
   momo_request_id TEXT,
   momo_pay_url TEXT,
   momo_trans_id TEXT,
@@ -1194,7 +1194,7 @@ def make_handler(app):
                     return self.send(303, None, extra={'Location': pgah_login.login_url(self.path)})
                 return self.send(200, app.admin_kol_page(self.query()),
                                  'text/html; charset=utf-8')
-            if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/new', pgah_ttorder.NEW, f'{PREFIX}/admin/ship', f'{PREFIX}/admin/bank',
+            if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/new', *pgah_ttorder.NEW.values(), f'{PREFIX}/admin/ship', f'{PREFIX}/admin/bank',
                         f'{PREFIX}/admin/telegram', f'{PREFIX}/admin/users', pgah_channels.CHANNELS, pgah_print.PRINTER, pgah_tiktok.CALLBACK, f'{PREFIX}/admin/sales', f'{PREFIX}/admin/sales.xlsx',
                         f'{PREFIX}/admin/search', f'{PREFIX}/admin/settings', f'{PREFIX}/admin/fees') \
                     or path.startswith(f'{PREFIX}/admin/label/'):
@@ -1215,8 +1215,8 @@ def make_handler(app):
                     return self.send(200, app.fees_json(parse_qs(urlsplit(self.path).query).get('code', [])))
                 if path.endswith('/new'):
                     return self.send(200, app.admin_manual_page(), 'text/html; charset=utf-8')
-                if path == pgah_ttorder.NEW:
-                    return self.send(200, app.admin_tiktok_order_page(), 'text/html; charset=utf-8')
+                if path in pgah_ttorder.NEW.values():
+                    return self.send(200, app.admin_market_page(path.rsplit('/', 1)[1]), 'text/html; charset=utf-8')
                 if path == pgah_tiktok.CALLBACK:
                     from urllib.parse import quote
                     return self.send(303, None, extra={'Location': f'{pgah_channels.CHANNELS}?msg={quote(app.tiktok_callback(self.query()))}'})
@@ -1338,8 +1338,8 @@ def make_handler(app):
                 target = {k: form['back_' + k][:100] for k in ('q', 'tab', 'page') if form.get('back_' + k)}
                 target.update(open=form.get('uid', '')[:128], msg=app.admin_users_action(path.rsplit('/', 1)[1], form))
                 return self.send(303, None, extra={'Location': pgah_users.USERS + '?' + urlencode(target)})
-            if path in (f'{PREFIX}/admin/new', pgah_ttorder.NEW):
-                target, page = (app.admin_tiktok_order_save if path == pgah_ttorder.NEW else app.admin_manual_save)(form)
+            if path == f'{PREFIX}/admin/new' or path in pgah_ttorder.NEW.values():
+                target, page = app.admin_manual_save(form) if path == f'{PREFIX}/admin/new' else app.admin_market_save(form, path.rsplit('/', 1)[1])
                 if page:
                     return self.send(200, page, 'text/html; charset=utf-8')
                 return self.send(303, None, extra={'Location': target})
@@ -1349,6 +1349,9 @@ def make_handler(app):
                 return self.send(303, None, extra={'Location': target or f'{pgah_channels.CHANNELS}?msg={quote(app.admin_channels_action(action, form))}'})
             if path.startswith(pgah_print.PRINTER + '/'):
                 return self.send(303, None, extra={'Location': f'{pgah_print.PRINTER}?msg={quote(app.admin_printer_action(path.rsplit("/", 1)[1], form))}'})
+            if path.startswith(pgah_ttorder.ACTION + '/'):
+                code, msg = app.admin_market_action(path.rsplit('/', 1)[1], form)
+                return self.send(303, None, extra={'Location': f'{PREFIX}/admin?' + urlencode({**({'open': code} if code else {}), 'msg': msg})})
             if path.startswith(pgah_ttship.ACTION + '/'):
                 msg = app.admin_tiktok_action(path.rsplit('/', 1)[1], form)
                 if form.get('back') == 'home':

@@ -78,6 +78,10 @@ def uncertain(r):
         r['ship_state'] == 'creating' and time.time() - (r['ship_claimed_at'] or 0) > CLAIM_SECONDS))
 
 
+MARKETS = {'tiktok': 'TikTok', 'shopee': 'Shopee'}      # order methods whose marketplace delivers and collects
+MARKET_SQL = "('tiktok','shopee')"
+
+
 def bucket(r):
     """Which queue an order belongs to."""
     if r['fulfilment'] == 'done':
@@ -98,8 +102,8 @@ def bucket(r):
         return 'label'
     if r['fulfilment'] == 'shipped':
         return 'moving'
-    if r['method'] == 'tiktok':
-        return 'hand'              # packed by us, sent by TikTok's courier
+    if r['method'] in MARKETS:
+        return 'hand'              # packed by us, sent by the marketplace's courier
     if r['status'] in PAYABLE:
         return 'ship'
     if r['status'] == 'pending':
@@ -130,8 +134,9 @@ def plain(text):
 
 
 def paid_text(r):
-    if r['method'] == 'tiktok':
-        return 'Qua TikTok' if r['status'] == 'paid' else 'TikTok thu hộ'
+    if r['method'] in MARKETS:
+        site = MARKETS[r['method']]
+        return f'Qua {site}' if r['status'] == 'paid' else f'{site} thu hộ'
     if r['status'] == 'paid':
         return {'bank': 'Chuyển khoản', 'momo': 'MoMo', 'cod': 'COD đã thu'}.get(r['method'], r['method'])
     return 'COD chưa thu' if r['status'] == 'cod' else 'Chưa trả tiền'
@@ -212,8 +217,8 @@ class AdminMixin:
             return False, f'Không tìm thấy đơn {code}.'
         if r['ship_label']:
             return False, f'{code} đã có vận đơn {r["ship_label"]}.'
-        if r['method'] == 'tiktok':
-            return False, f'{code} là đơn TikTok, hãng của TikTok giao, không gửi GHTK.'
+        if r['method'] in MARKETS:
+            return False, f'{code} là đơn {MARKETS[r["method"]]}, hãng của sàn giao, không gửi GHTK.'
         if r['status'] not in PAYABLE or r['fulfilment'] != 'new':
             return False, f'{code} không ở mục Cần gửi.'
         if not r['ship_state']:          # an unclear earlier attempt is only asked about again
@@ -413,7 +418,7 @@ class AdminMixin:
         r = self.order_row(code)
         if r is None or not LABEL_RE.match(label):
             return False, 'Mã vận đơn chưa đúng.'
-        if r['ship_label'] or r['method'] == 'tiktok' or r['status'] not in PAYABLE or r['fulfilment'] not in ('new', 'shipped'):
+        if r['ship_label'] or r['method'] in MARKETS or r['status'] not in PAYABLE or r['fulfilment'] not in ('new', 'shipped'):
             return False, f'{code} không gắn thêm vận đơn được.'
         error, label, status, fee, collect = self._label_lookup(code, r, label, self.collect(r), force)
         if error:
@@ -688,8 +693,8 @@ class AdminMixin:
                 f'value="{html.escape(code)}">{inner}<button class="{cls}">{button}</button></form>')
 
     def _panel(self, r, weight_arg=None, back=ADMIN, edit=False):
-        if r['method'] == 'tiktok':
-            return self.tiktok_panel(r, back)
+        if r['method'] in MARKETS:
+            return self.market_panel(r, back)
         e = html.escape
         code, b = r['code'], bucket(r)
         addr = pgah_email.address(r)

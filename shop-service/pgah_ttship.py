@@ -350,8 +350,6 @@ class TikTokShipMixin:
             return 'Không tìm thấy đơn này.'
         if action == 'print':
             return self.print_again(ref)[1]
-        if action == 'income':
-            return self.tiktok_income(code, form.get('income'))
         if action == 'label':
             if not self.tiktok.ready:
                 return 'Chưa nối TikTok Shop. Mở đơn trên TikTok để in nhãn.'

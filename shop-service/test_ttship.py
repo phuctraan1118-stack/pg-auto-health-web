@@ -44,8 +44,8 @@ class ShipTests(test_channels.ChannelTests):
         self.assertEqual(os.stat(self.app.label_path(REF)).st_mode & 0o777, 0o600); self.assertEqual(self.app.label_pdf(r['code'])[0], self.tt.pdf)
         page = self.app.admin_orders_page({'open': r['code']}); self.assertIn('Đã in nhãn', page); self.assertIn('Chưa nhập', page); self.assertIn('không cần bấm', page)
         self.tt.set(o, 'IN_TRANSIT'); self.step(); self.assertEqual(self.rec()['fulfilment'], 'shipped'); self.tt.set(o, 'DELIVERED'); self.step(); self.assertEqual((self.rec()['fulfilment'], self.rec()['status']), ('done', 'paid'))
-        self.assertIn('1 đơn TikTok chưa có số tiền', self.app.admin_sales_page({})); self.assertIn('chưa đúng', self.app.admin_tiktok_action('income', {'ref': REF, 'income': '349.001'}))
-        self.app.admin_tiktok_action('income', {'ref': REF, 'income': '238.522₫'}); self.assertNotIn('chưa có số tiền', self.app.admin_sales_page({})); self.assertIn('110.478đ', self.app.admin_sales_page({}))
+        self.assertIn('1 đơn sàn chưa có số tiền', self.app.admin_sales_page({})); self.assertIn('chưa đúng', self.app.admin_market_action('income', {'code': self.app.tiktok_code(REF), 'income': '349.001'})[1])
+        self.app.admin_market_action('income', {'code': self.app.tiktok_code(REF), 'income': '238.522₫'}); self.assertNotIn('chưa có số tiền', self.app.admin_sales_page({})); self.assertIn('110.478đ', self.app.admin_sales_page({}))
         self.assertEqual(len(self.said()), 2); self.assertEqual(self.left(), 19)
 
     def test_lost_answer_books_once(self):
@@ -80,7 +80,7 @@ class ShipTests(test_channels.ChannelTests):
         self.tt.label_error = 0; self.app.admin_tiktok_action('label', {'ref': REF}); self.app.ship_once(); self.assertTrue(self.app.has_label(REF)); self.assertEqual(len(self.tt.shipped), 1)
         self.tt.pdf = b'<html>'; self.assertRaises(shop.pgah_tiktok.TikTokUnknown, self.app.tiktok.download, self.tt.url + '/label.pdf'); self.assertRaises(shop.pgah_tiktok.TikTokUnknown, self.app.tiktok.download, 'http://evil.example/label.pdf')
     def test_label_of_an_order_typed_by_hand(self):
-        code, _ = self.app.tiktok_order(dict(ref=REF, carrier='J&T Express', carrier_code='863069358330', name='', province='Hải Phòng', qty='1', amount='349.000', income='238.522'))
+        code, _ = self.app.market_order(dict(ref=REF, carrier='J&T Express', carrier_code='863069358330', name='', province='Hải Phòng', qty='1', amount='349.000', income='238.522'))
         self.tt.order(REF, status='AWAITING_COLLECTION', tracking_number='863069358330'); self.step(); self.assertEqual(self.said(), []); self.assertIn('Lấy nhãn từ TikTok', self.app.admin_orders_page({'open': code}))
         self.app.admin_tiktok_action('label', {'ref': REF}); self.app.ship_once(); self.assertTrue(self.app.has_label(REF)); self.assertEqual((self.app.tiktok_code(REF), self.rec()['channel_income']), (code, 238522)); self.assertEqual(self.said(), [])
     def test_printer_trouble(self):

@@ -11,7 +11,7 @@ import pgah_channels
 import pgah_ghtk
 import pgah_kol
 import pgah_users
-from pgah_admin import ADMIN, MAX_BULK, ORDER_CODE_RE, PREFIX, VN, bucket, money, order_matches, plain, uncertain, when
+from pgah_admin import ADMIN, MARKETS, MARKET_SQL, MAX_BULK, ORDER_CODE_RE, PREFIX, VN, bucket, money, order_matches, plain, uncertain, when
 from pgah_icons import icon
 from pgah_pages import SIZE
 from pgah_print import PRINTER
@@ -90,9 +90,9 @@ class HomeMixin:
         if len(w['tiktok']) > EACH:
             out.append(('store', '', f'Còn {len(w["tiktok"]) - EACH} đơn TikTok chờ duyệt', '<p>Duyệt các đơn trên trước, đơn còn lại sẽ hiện ra.</p>', ''))
         for r in w['hand'][:EACH]:
-            out.append(('store', 'wait', f'Đơn TikTok chờ giao cho {r["carrier"]}', f'<p>{e(r["code"])}, {r["qty"]} bộ, mã vận đơn {e(r["carrier_code"])}.</p>',
-                        link('Xem đơn', order(r)) + self.tiktok_step(r, 'shipped', 'Đã đưa cho hãng', back='home')))
-        more(w['hand'], 'đơn TikTok chờ giao')
+            out.append(('store', 'wait', f'Đơn {MARKETS[r["method"]]} chờ giao cho {r["carrier"]}', f'<p>{e(r["code"])}, {r["qty"]} bộ, mã vận đơn {e(r["carrier_code"]) or "chưa nhập"}.</p>',
+                        link('Xem đơn', order(r)) + self.market_step(r, 'shipped', 'Đã đưa cho hãng', back='home')))
+        more(w['hand'], 'đơn sàn chờ giao')
         for r, v in w['locked'][:EACH]:
             place = lambda ward: ', '.join(x for x in (v['order']['address'], ward, v['order']['province']) if x)
             ward = v['choices'][0][1]
@@ -142,7 +142,7 @@ class HomeMixin:
         month = [x for x in month if x[1].month == today.month]
         with self.store.connect() as db:
             new = db.execute("SELECT COUNT(*) FROM orders WHERE status IN ('paid','cod') AND fulfilment<>'cancelled' AND substr(created_at,1,10)=?", (today.isoformat(),)).fetchone()[0]
-            cod = db.execute("SELECT COALESCE(SUM(amount),0) FROM orders WHERE status='cod' AND method<>'tiktok' AND fulfilment IN ('new','shipped')").fetchone()[0]
+            cod = db.execute(f"SELECT COALESCE(SUM(amount),0) FROM orders WHERE status='cod' AND method NOT IN {MARKET_SQL} AND fulfilment IN ('new','shipped')").fetchone()[0]
             sent = db.execute("SELECT * FROM orders WHERE ship_label IS NOT NULL OR fulfilment IN ('shipped','done') ORDER BY COALESCE(ship_created_at,updated_at) DESC LIMIT 4").fetchall()
         out = [f'<header><div><h1>{f"Hôm nay có {len(tasks)} việc cần làm" if tasks else "Hôm nay đã xong việc"}</h1>'
                f'<p>{WEEKDAYS[today.weekday()]}, {today:%d/%m/%Y}</p></div></header>']

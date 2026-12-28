@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timedelta
 
 import pgah_email
-from pgah_admin import EMAIL_RE, PAYABLE, VN, now_iso, when
+from pgah_admin import EMAIL_RE, MARKETS, PAYABLE, VN, now_iso, when
 
 log = logging.getLogger('pgah-shop.mail')
 # Long enough to outlast a daily sending limit; after these the owner has to press the button.
@@ -116,7 +116,7 @@ class MailMixin:
             return False, 'Email chưa đúng.'
         with self.store.connect() as db:
             r = db.execute('SELECT * FROM orders WHERE code=?', (code,)).fetchone()
-            if r is None or r['method'] == 'tiktok' or r['status'] not in PAYABLE or not self._mail_applies(r, kind):
+            if r is None or r['method'] in MARKETS or r['status'] not in PAYABLE or not self._mail_applies(r, kind):
                 return False, 'Đơn này chưa có mail để gửi.'
             if email != (r['email'] or ''):
                 db.execute('UPDATE orders SET email=?, updated_at=? WHERE code=?', (email, now_iso(), code))

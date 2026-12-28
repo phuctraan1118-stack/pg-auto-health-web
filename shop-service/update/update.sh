@@ -1,11 +1,11 @@
 #!/bin/bash
-# PG Auto Health: nút gửi đơn thử qua Telegram, nhãn thử khổ 75 x 100 mm.
-# Cần bản 35. Chỉ đổi dịch vụ đơn hàng,
+# PG Auto Health: nhập đơn Shopee bằng tay, trừ tồn kho chung, tính doanh thu.
+# Cần bản 35 hoặc 36 (gói này gồm sẵn bản 36). Chỉ đổi dịch vụ đơn hàng,
 # không đổi trang web, đơn cũ hay file cấu hình. Tự quay lại nếu lỗi.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SVC=/opt/pgah-shop; DB=/var/lib/pgah-shop/orders.db
-BK="$SVC/backups/20261228-don-thu"
+BK="$SVC/backups/20261228-don-shopee"
 stop() { echo "$1"; exit 1; }
 sum() { sha256sum "$1" | cut -d' ' -f1; }
 [ "$(id -u)" = 0 ] || stop "Cần chạy bằng sudo"
@@ -13,6 +13,7 @@ sum() { sha256sum "$1" | cut -d' ' -f1; }
 live="$(for f in admin bank channels email ghtk home icons kol login mail manual pages paste print review sales shop telegram tiktok ttorder ttship ui users wards; do if [ -e $SVC/pgah_$f.py ]; then sum $SVC/pgah_$f.py; else echo -; fi; done | tr '\n' ' ')"
 case "$live" in
   "6e9964f8ee0d8f02cd1a995b7890e972c93019137cd31bd7a82935733ba4c5e0 e532e985965cec0ea2982a9f85617fb5751a070426a4231d5180a131708df26e 32ceefef7093f39127a9df8b0aa76b06f7ec35fd9b0de9e014035b24289b7291 c0a6471d4558a45b961cb5dc9a05ce904857ffdd30ca7140286e658cc711384d 1fa2eb7412ff929d129da074f3781c83184f835b57e94f3f6456718f48ca43a3 a384bef09fdfd0f701b5160c03fdf6c6a52d9e99881e547b48019f809c8cbf10 07ae2efc88bd9b9bec14094d7092fbb6b2bf6e1d42ce4aac1bdad0fbd2c926bc 8fe0b287a3076c9e42c147bec38e009c8f95544ea1da8b311699541e74fbd132 bdd6e9892d3a03f44351ebaca0b0c7d1accc72a5f2c2bd1cd53b0983ac73880f 33eff3076de492a7deaa2ff9eeee8d124cc7de4833f948189249d450338eef29 a4bc21e17a81c9892505bdfebae5959099f8876c8d696efa070c7f748183cf65 195c1ef1c5794bc33d838c500bb46a7005ea6f56bafeed1710a15ec01d39b5a2 ab7cb5dd2cc2e5855b929e866a2a47b8bf6b64fb9961ae3d948b05afa169a7f1 bc72805dbc69f1657557cb78260e83e1c1b9fd368101f1593ea3aec69e0e0a4e f2d27cf0a20a53df5779c71cdd8344ce72b88843bae1b3037517aa9b4f89028f e1d10696a80c2cedaf8bdcd3d68e4d6ba5b62cfde6cf387fb7105a678d0cef38 cd4cb18b805ae6e2296d3379030b3b24690afe88f93918b2a6c7296db2c37a6b cdf684175b9e71bb12171b31f9da26ff79ffd692bf7614bb0516db78886a97b7 8e55119bab5d164392d275ce9c5ab595596ac115fde22e674a9adc019286868a 7f885338310a782faaff2588cb876c8d9277449b88dcead0f96f459ed17f67f1 ff04b59fad642526a790bf7bff436183b052e04429621398a861361aa00d419d 2c6ff828b02d4935edfc8799ee1a78ad291490eef9b3c38e713e0c33d22f1438 67699de9c817d81d4312dd5b81157701d45784ff9f720e99c38b5c8d9f10cd4f 2fb6db48ff6cd9fe3a10210e87daccd202a7e421726cd06f50fc67cbd1ce9997 ") ;;   # bản 35
+  "6e9964f8ee0d8f02cd1a995b7890e972c93019137cd31bd7a82935733ba4c5e0 e532e985965cec0ea2982a9f85617fb5751a070426a4231d5180a131708df26e 32ceefef7093f39127a9df8b0aa76b06f7ec35fd9b0de9e014035b24289b7291 c0a6471d4558a45b961cb5dc9a05ce904857ffdd30ca7140286e658cc711384d 1fa2eb7412ff929d129da074f3781c83184f835b57e94f3f6456718f48ca43a3 a384bef09fdfd0f701b5160c03fdf6c6a52d9e99881e547b48019f809c8cbf10 07ae2efc88bd9b9bec14094d7092fbb6b2bf6e1d42ce4aac1bdad0fbd2c926bc 8fe0b287a3076c9e42c147bec38e009c8f95544ea1da8b311699541e74fbd132 bdd6e9892d3a03f44351ebaca0b0c7d1accc72a5f2c2bd1cd53b0983ac73880f 33eff3076de492a7deaa2ff9eeee8d124cc7de4833f948189249d450338eef29 a4bc21e17a81c9892505bdfebae5959099f8876c8d696efa070c7f748183cf65 195c1ef1c5794bc33d838c500bb46a7005ea6f56bafeed1710a15ec01d39b5a2 ab7cb5dd2cc2e5855b929e866a2a47b8bf6b64fb9961ae3d948b05afa169a7f1 adefbe760aad8465d38208bbe31f7aeeeec8c3d74dc23c0a439fd63526bb861c b8669c9c956d5171c8db3a7de70c6b53ef1a766f030ad18cc8e1bf4c1f40697a e1d10696a80c2cedaf8bdcd3d68e4d6ba5b62cfde6cf387fb7105a678d0cef38 cd4cb18b805ae6e2296d3379030b3b24690afe88f93918b2a6c7296db2c37a6b cdf684175b9e71bb12171b31f9da26ff79ffd692bf7614bb0516db78886a97b7 8e55119bab5d164392d275ce9c5ab595596ac115fde22e674a9adc019286868a 7f885338310a782faaff2588cb876c8d9277449b88dcead0f96f459ed17f67f1 ff04b59fad642526a790bf7bff436183b052e04429621398a861361aa00d419d 2c6ff828b02d4935edfc8799ee1a78ad291490eef9b3c38e713e0c33d22f1438 67699de9c817d81d4312dd5b81157701d45784ff9f720e99c38b5c8d9f10cd4f 2fb6db48ff6cd9fe3a10210e87daccd202a7e421726cd06f50fc67cbd1ce9997 ") ;;   # bản 36
   *) stop "Dịch vụ trên server khác bản đã thử, dừng lại, chưa đổi gì" ;;
 esac
 [ -e $SVC/pgah_home.py ] || [ ! -e $SVC/fonts ] || stop "Đã có thư mục fonts lạ trên server, dừng lại"
@@ -64,10 +65,16 @@ app.stock_set(3); assert app.sellable() == 3
 app.set_fulfilment(code, 'cancelled'); assert app.sellable() == 4
 # Một đơn TikTok thử, chỉ trong bản sao: trừ tồn kho, không gửi GHTK được
 n = app.sellable()
-code, msg = app.tiktok_order(dict(ref='1' * 18, carrier='J&T Express', carrier_code='TEST12345', name='', province='Hải Phòng', qty='1', amount='349.000', income='238.522'))
+code, msg = app.market_order(dict(ref='1' * 18, carrier='J&T Express', carrier_code='TEST12345', name='', province='Hải Phòng', qty='1', amount='349.000', income='238.522'))
 assert code, msg
 assert app.sellable() == n - 1 and not app.ship_create(code)[0] and 'Mở đơn trên TikTok' in app.admin_orders_page({'open': code})
 app.admin_home_page(); app.set_fulfilment(code, 'done'); assert 'Phí TikTok' in app.admin_sales_page({'range': 'today'})
+# Một đơn Shopee thử, chỉ trong bản sao
+n = app.sellable()
+code, msg = app.market_order(dict(ref='991231TEST1234', carrier='SPX Express', carrier_code='', name='', province='', qty='1', amount='349.000', income=''), 'shopee')
+assert code, msg
+assert app.sellable() == n - 1 and not app.ship_create(code)[0] and 'Mã đơn Shopee' in app.admin_orders_page({'open': code}) and 'Lưu đơn Shopee' in app.admin_market_page('shopee')
+app.admin_market_action('income', {'code': code, 'income': '300.000'}); app.set_fulfilment(code, 'done'); assert 'Phí Shopee' in app.admin_sales_page({'range': 'today'})
 # Duyệt đơn TikTok, chỉ trong bản sao: chưa nối TikTok nên không đặt hãng thật được
 ref = '2' * 18
 app.tiktok_seen([{'id': ref, 'status': 'AWAITING_SHIPMENT', 'shipping_type': 'TIKTOK', 'line_items': [{'id': '1', 'sku_id': 'x'}], 'payment': {'total_amount': '349000'}}])
@@ -113,7 +120,7 @@ for i in $(seq 1 30); do
 done
 [ $ok = 1 ]
 code() { curl -s -o /dev/null -w '%{http_code}' "$@" || true; }
-for p in admin admin/search admin/settings admin/new admin/new/tiktok admin/channels admin/printer admin/users admin/kol admin/sales admin/bank admin/telegram; do [ "$(code http://127.0.0.1:8790/api/shop/$p)" = 303 ]; done
+for p in admin admin/search admin/settings admin/new admin/new/tiktok admin/new/shopee admin/channels admin/printer admin/users admin/kol admin/sales admin/bank admin/telegram; do [ "$(code http://127.0.0.1:8790/api/shop/$p)" = 303 ]; done
 [ "$(code http://127.0.0.1:8790/api/shop/admin/login)" = 200 ]
 for f in $SVC/fonts/*.woff2; do [ "$(code http://127.0.0.1:8790/api/shop/admin/font/$(basename $f))" = 200 ]; done
 [ "$(code http://127.0.0.1:8790/api/shop/admin/session)" = 401 ]
@@ -128,4 +135,4 @@ for u in /vi/ /vi/thanh-toan/ /assets/img/pg-auto-health-favicon-v5.png /api/sho
 done
 trap - ERR
 echo "Đơn trước/sau: $before / $after"
-echo "UPDATE OK: 20261228-don-thu"
+echo "UPDATE OK: 20261228-don-shopee"

@@ -19,7 +19,7 @@ import threading
 import time
 from datetime import datetime
 
-from pgah_admin import ADMIN, VN, money, now_iso, when
+from pgah_admin import ADMIN, MARKET_SQL, VN, money, now_iso, when
 from pgah_icons import icon
 from pgah_tiktok import CALLBACK, STOCK_OK, TikTokError, TikTokUnknown
 
@@ -66,7 +66,8 @@ CREATE TABLE IF NOT EXISTS channel_skus (
 """
 
 HAND = 'hand'                      # sku_id in stock_holds of TikTok orders typed in by the owner, see pgah_ttorder
-WEB_TAKEN = "SELECT COALESCE(SUM(qty),0) FROM orders WHERE method<>'tiktok' AND status IN ('paid','cod') AND fulfilment<>'cancelled'"
+WEB_TAKEN = f"SELECT COALESCE(SUM(qty),0) FROM orders WHERE method NOT IN {MARKET_SQL} AND status IN ('paid','cod') AND fulfilment<>'cancelled'"
+SHOPEE_TAKEN = "SELECT COALESCE(SUM(qty),0) FROM orders WHERE method='shopee' AND fulfilment<>'cancelled'"
 
 
 def to_price(value):
@@ -98,6 +99,7 @@ class ChannelsMixin:
     def _taken(self, db, count):
         """Kits taken since the count, by channel."""
         return {'web': db.execute(WEB_TAKEN).fetchone()[0] - count['web'],
+                'shopee': db.execute(SHOPEE_TAKEN).fetchone()[0] - count.get('shopee', 0),      # counts made before Shopee have no key
                 'tiktok': db.execute('SELECT COALESCE(SUM(qty-base),0) FROM stock_holds WHERE sku_id=? OR sku_id IN'
                                      ' (SELECT sku_id FROM channel_skus WHERE linked=1)', (HAND,)).fetchone()[0]}
 
@@ -127,7 +129,7 @@ class ChannelsMixin:
             db.execute('BEGIN IMMEDIATE')
             before = self.stock_left(db)
             db.execute('UPDATE stock_holds SET base=qty')
-            self._keep(db, 'stock', {'n': n, 'at': time.time(), 'web': db.execute(WEB_TAKEN).fetchone()[0]})
+            self._keep(db, 'stock', {'n': n, 'at': time.time(), 'web': db.execute(WEB_TAKEN).fetchone()[0], 'shopee': db.execute(SHOPEE_TAKEN).fetchone()[0]})
             self.store.event(db, None, 'stock_set', {'from': before, 'to': n})
         self.channels_wake.set()
 
@@ -394,7 +396,7 @@ class ChannelsMixin:
             out.append(f'<div class="msg" role="status">{e(msg)}</div>')
         if left is not None and left < 0:
             out.append(f'<div class="msg note" role="alert">Đã nhận đơn nhiều hơn số hàng có {-left} bộ. Nhập thêm hàng hoặc báo khách.</div>')
-        out.append('<div class="chan">' + self._tiktok_card(sync, rows, left) + '<div>' + self._stock_card(count, left, taken, waiting) + self._shopee_card() + '</div></div>')
+        out.append('<div class="chan">' + self._tiktok_card(sync, rows, left) + '<div>' + self._stock_card(count, left, taken, waiting) + self._shopee_card(left) + '</div></div>')
         return self._shell('Sàn bán hàng', ''.join(out), 'channels')
 
     @staticmethod
@@ -412,7 +414,7 @@ class ChannelsMixin:
         return ('<section class="navy"><small>Tồn kho chung, còn bán được</small>'
                 f'<p class="huge">{max(left, 0)} bộ</p>'
                 f'<dl><dt>Đã đếm {html.escape(since)}</dt><dd>{count["n"]} bộ</dd><dt>Đơn web và đơn nhập tay</dt><dd>{-taken["web"]:+d}</dd>'
-                f'<dt>Đơn TikTok</dt><dd>{-taken["tiktok"]:+d}</dd></dl>'
+                f'<dt>Đơn TikTok</dt><dd>{-taken["tiktok"]:+d}</dd><dt>Đơn Shopee</dt><dd>{-taken["shopee"]:+d}</dd></dl>'
                 + ('' if left > 0 else '<p class="bad">Website đang ngừng nhận đơn vì hết hàng.</p>')
                 + '<small>Đơn hủy tự cộng lại. Đơn khách trả hàng không tự cộng, vì hàng có thể lỗi.</small>'
                 '<div class="folds"><details><summary>Đếm lại</summary>' + self._form('stock', 'Lưu số mới', field) + '</details>'
@@ -484,7 +486,13 @@ class ChannelsMixin:
         return ''.join(out)
 
     @staticmethod
-    def _shopee_card():
-        return ('<section class="card"><h2>Shopee</h2><p>Chưa nối được. Ở Việt Nam, Shopee chỉ mở kết nối cho Shop Yêu Thích hoặc Shopee Mall.</p>'
-                '<p>Trước mắt, sửa giá và tồn kho trên <a target="_blank" rel="noopener" href="https://banhang.shopee.vn/">Kênh Người Bán</a>. '
-                'Đơn Shopee chưa tự trừ vào tồn kho chung, nên đếm lại sau khi có đơn.</p></section>')
+    def _shopee_card(left):
+        if left is None:
+            count = '<p>Bắt đầu đếm tồn kho chung để đơn Shopee tự trừ vào.</p>'
+        else:
+            count = (f'<p>Tồn kho nên đặt trên Shopee: <b>{max(left, 0)} bộ</b></p>'
+                     '<p>Số trên Shopee không tự đổi. Sửa lại ở đó khi website hoặc TikTok có đơn mới.</p>')
+        return ('<section class="card"><h2>Shopee</h2>' + count
+                + f'<div class="acts"><a class="btn" href="{ADMIN}/new/shopee">Nhập đơn Shopee</a>'
+                '<a class="btn soft" target="_blank" rel="noopener" href="https://banhang.shopee.vn/portal/product/list/all">Sửa tồn kho trên Shopee</a></div>'
+                '<small>Shopee chỉ cho Shop Yêu Thích và Shopee Mall nối tự động.</small></section>')

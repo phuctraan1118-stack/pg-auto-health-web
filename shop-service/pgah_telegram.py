@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
 
-from pgah_admin import ADMIN, money, now_iso, when
+from pgah_admin import ADMIN, MARKET_SQL, money, now_iso, when
 
 log = logging.getLogger('pgah-shop.telegram')
 RETRY_SECONDS = (60, 120, 300, 900, 1800, 3600)   # after these the order is left to the email
@@ -105,7 +105,7 @@ class TelegramMixin:
         with self.store.connect() as db:
             since = db.execute("SELECT value FROM settings WHERE key='telegram_since'").fetchone()
             rows = db.execute("SELECT o.*, COALESCE(t.tries,0) AS tries FROM orders o LEFT JOIN telegram_log t ON t.code=o.code"
-                              " WHERE o.status='paid' AND o.method<>'tiktok' AND o.paid_at>=? AND t.sent_at IS NULL AND COALESCE(t.next_at,0)<=?"
+                              f" WHERE o.status='paid' AND o.method NOT IN {MARKET_SQL} AND o.paid_at>=? AND t.sent_at IS NULL AND COALESCE(t.next_at,0)<=?"
                               ' ORDER BY o.paid_at', (max(oldest, since['value'] if since else ''), time.time())).fetchall()
         for row in rows:
             tries, sent, error, again = row['tries'] + 1, None, None, 0

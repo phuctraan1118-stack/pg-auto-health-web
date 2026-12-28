@@ -1,18 +1,18 @@
 #!/bin/bash
-# PG Auto Health: duyệt đơn TikTok qua Telegram, tự đặt hãng, tự ghi đơn và in nhãn.
-# Cần bản 34. Chỉ đổi dịch vụ đơn hàng,
+# PG Auto Health: nút gửi đơn thử qua Telegram, nhãn thử khổ 75 x 100 mm.
+# Cần bản 35. Chỉ đổi dịch vụ đơn hàng,
 # không đổi trang web, đơn cũ hay file cấu hình. Tự quay lại nếu lỗi.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SVC=/opt/pgah-shop; DB=/var/lib/pgah-shop/orders.db
-BK="$SVC/backups/20261228-duyet-tiktok"
+BK="$SVC/backups/20261228-don-thu"
 stop() { echo "$1"; exit 1; }
 sum() { sha256sum "$1" | cut -d' ' -f1; }
 [ "$(id -u)" = 0 ] || stop "Cần chạy bằng sudo"
 [ ! -e "$BK" ] || stop "Bản này đã cài rồi, dừng lại"
-live="$(for f in admin bank channels email ghtk home icons kol login mail manual pages paste review sales shop telegram tiktok ttorder ui users wards; do if [ -e $SVC/pgah_$f.py ]; then sum $SVC/pgah_$f.py; else echo -; fi; done | tr '\n' ' ')"
+live="$(for f in admin bank channels email ghtk home icons kol login mail manual pages paste print review sales shop telegram tiktok ttorder ttship ui users wards; do if [ -e $SVC/pgah_$f.py ]; then sum $SVC/pgah_$f.py; else echo -; fi; done | tr '\n' ' ')"
 case "$live" in
-  "42fd871133e2749021d156f97168d5a0929edf3ee0767c206ebc47328c83cd43 e532e985965cec0ea2982a9f85617fb5751a070426a4231d5180a131708df26e 35776e6b4383c42a77e5e80e1017ccfd5e469321a103110a5878c2d4fc29b4df c0a6471d4558a45b961cb5dc9a05ce904857ffdd30ca7140286e658cc711384d 1fa2eb7412ff929d129da074f3781c83184f835b57e94f3f6456718f48ca43a3 82243082e71aa42412d528fb58b1bf47c566a8ebec860092fdf036df62c55cb3 07ae2efc88bd9b9bec14094d7092fbb6b2bf6e1d42ce4aac1bdad0fbd2c926bc 8fe0b287a3076c9e42c147bec38e009c8f95544ea1da8b311699541e74fbd132 bdd6e9892d3a03f44351ebaca0b0c7d1accc72a5f2c2bd1cd53b0983ac73880f 33eff3076de492a7deaa2ff9eeee8d124cc7de4833f948189249d450338eef29 a4bc21e17a81c9892505bdfebae5959099f8876c8d696efa070c7f748183cf65 195c1ef1c5794bc33d838c500bb46a7005ea6f56bafeed1710a15ec01d39b5a2 ab7cb5dd2cc2e5855b929e866a2a47b8bf6b64fb9961ae3d948b05afa169a7f1 824536f39d9e231a6b573748b6b1e932e74f54af42bffb8a693b5a3d46e9a050 5c8b89bb70a10da76a9e658ca66295eb579b825b941b1dbbf11071f2a9f605b8 cb151ede61862acea95e44a94c27c92ddbc00818ec2cc3789b527c3b98301751 cdf684175b9e71bb12171b31f9da26ff79ffd692bf7614bb0516db78886a97b7 049d803c894295dd20e03b1e64c885c5bdccd66508afb1445e2e521f4dafa9a5 0dbb37d6b40d974c3fc4c067b7855cde9c54cbb96678d012a7ff963ba1c1a2ec 2c6ff828b02d4935edfc8799ee1a78ad291490eef9b3c38e713e0c33d22f1438 67699de9c817d81d4312dd5b81157701d45784ff9f720e99c38b5c8d9f10cd4f 2fb6db48ff6cd9fe3a10210e87daccd202a7e421726cd06f50fc67cbd1ce9997 ") ;;   # bản 34
+  "6e9964f8ee0d8f02cd1a995b7890e972c93019137cd31bd7a82935733ba4c5e0 e532e985965cec0ea2982a9f85617fb5751a070426a4231d5180a131708df26e 32ceefef7093f39127a9df8b0aa76b06f7ec35fd9b0de9e014035b24289b7291 c0a6471d4558a45b961cb5dc9a05ce904857ffdd30ca7140286e658cc711384d 1fa2eb7412ff929d129da074f3781c83184f835b57e94f3f6456718f48ca43a3 a384bef09fdfd0f701b5160c03fdf6c6a52d9e99881e547b48019f809c8cbf10 07ae2efc88bd9b9bec14094d7092fbb6b2bf6e1d42ce4aac1bdad0fbd2c926bc 8fe0b287a3076c9e42c147bec38e009c8f95544ea1da8b311699541e74fbd132 bdd6e9892d3a03f44351ebaca0b0c7d1accc72a5f2c2bd1cd53b0983ac73880f 33eff3076de492a7deaa2ff9eeee8d124cc7de4833f948189249d450338eef29 a4bc21e17a81c9892505bdfebae5959099f8876c8d696efa070c7f748183cf65 195c1ef1c5794bc33d838c500bb46a7005ea6f56bafeed1710a15ec01d39b5a2 ab7cb5dd2cc2e5855b929e866a2a47b8bf6b64fb9961ae3d948b05afa169a7f1 bc72805dbc69f1657557cb78260e83e1c1b9fd368101f1593ea3aec69e0e0a4e f2d27cf0a20a53df5779c71cdd8344ce72b88843bae1b3037517aa9b4f89028f e1d10696a80c2cedaf8bdcd3d68e4d6ba5b62cfde6cf387fb7105a678d0cef38 cd4cb18b805ae6e2296d3379030b3b24690afe88f93918b2a6c7296db2c37a6b cdf684175b9e71bb12171b31f9da26ff79ffd692bf7614bb0516db78886a97b7 8e55119bab5d164392d275ce9c5ab595596ac115fde22e674a9adc019286868a 7f885338310a782faaff2588cb876c8d9277449b88dcead0f96f459ed17f67f1 ff04b59fad642526a790bf7bff436183b052e04429621398a861361aa00d419d 2c6ff828b02d4935edfc8799ee1a78ad291490eef9b3c38e713e0c33d22f1438 67699de9c817d81d4312dd5b81157701d45784ff9f720e99c38b5c8d9f10cd4f 2fb6db48ff6cd9fe3a10210e87daccd202a7e421726cd06f50fc67cbd1ce9997 ") ;;   # bản 35
   *) stop "Dịch vụ trên server khác bản đã thử, dừng lại, chưa đổi gì" ;;
 esac
 [ -e $SVC/pgah_home.py ] || [ ! -e $SVC/fonts ] || stop "Đã có thư mục fonts lạ trên server, dừng lại"
@@ -74,7 +74,9 @@ app.tiktok_seen([{'id': ref, 'status': 'AWAITING_SHIPMENT', 'shipping_type': 'TI
 assert 'Đơn TikTok mới, chờ duyệt' in app.admin_home_page()
 assert app.tiktok_approve(ref)[0] and not app.tiktok_approve(ref)[0]
 app.ship_once(); assert app.ship_row(ref)['state'] == 'approved' and app.tiktok_code(ref) is None
-assert 'Chưa nối máy in' in app.admin_printer_page({}) and not app.printer_ok('Bearer x') and app.print_next() is None
+app.admin_printer_action('allow', {'pair': 'a' * 64, 'name': 'Thử'}); assert 'Gửi đơn thử' in app.admin_printer_page({}) and 'Chưa nối Telegram' in app.admin_printer_action('trial', {})
+assert not app.trial_tap('00000000')[0]
+app.admin_printer_action('off', {}); assert 'Chưa nối máy in' in app.admin_printer_page({}) and not app.printer_ok('Bearer x') and app.print_next() is None
 page = app.login_view({}, '')
 assert 'name="password"' in page
 c = app._open_session(False, 'thu').split(';')[0]
@@ -126,4 +128,4 @@ for u in /vi/ /vi/thanh-toan/ /assets/img/pg-auto-health-favicon-v5.png /api/sho
 done
 trap - ERR
 echo "Đơn trước/sau: $before / $after"
-echo "UPDATE OK: 20261228-duyet-tiktok"
+echo "UPDATE OK: 20261228-don-thu"

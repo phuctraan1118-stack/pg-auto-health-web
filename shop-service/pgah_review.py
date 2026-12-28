@@ -221,11 +221,14 @@ class ReviewMixin:
         reply = lambda method, payload: call(c.tg_endpoint, c.tg_token, method, payload)
         m = re.fullmatch(r'a:(PG[A-Z0-9]{6,16}):([0-9a-f]{16}):(\d)', str(q.get('data') or ''))
         tiktok = re.fullmatch(r'([tp]):(\d{15,22})', str(q.get('data') or ''), re.A)
+        trial = re.fullmatch(r't:thu:([0-9a-f]{8})', str(q.get('data') or ''))
         who = str((q.get('from') or {}).get('id', ''))
         # In a private chat the chat id is the owner's own id; in a group its members may approve.
-        if chat != str(c.tg_chat) or (not chat.startswith('-') and who != chat) or not (m or tiktok):
+        if chat != str(c.tg_chat) or (not chat.startswith('-') and who != chat) or not (m or tiktok or trial):
             text, ok = 'Không có quyền duyệt.', False
             log.warning('telegram approval ignored')
+        elif trial:
+            ok, text, more = self.trial_tap(trial[1])
         elif tiktok:
             ok, text, more = self.tiktok_tap(tiktok[1], tiktok[2])
         else:

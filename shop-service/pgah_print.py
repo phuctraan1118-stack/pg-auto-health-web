@@ -7,13 +7,17 @@ the Mac does not report back, the owner decides whether to print again, so no pa
 """
 import hashlib
 import html
+import logging
 import re
+import secrets
 import time
 from datetime import datetime
 
 from pgah_admin import ADMIN, VN, now_iso, when
 from pgah_icons import icon
+from pgah_telegram import TelegramError, call
 
+log = logging.getLogger('pgah-shop.print')
 PRINTER = ADMIN + '/printer'
 PAIR_RE = re.compile(r'^[0-9a-f]{64}$')
 TEST = 'test'
@@ -104,6 +108,37 @@ class PrintMixin:
                        " AND ref IN (SELECT channel_ref FROM orders WHERE fulfilment='new')",
                        ('Máy Mac chưa lấy nhãn. Bật máy Mac và máy in, nhãn sẽ tự in.', now - WARN_SECONDS))
 
+    # ------------------------------------------------------------ trial order
+    def trial_send(self):
+        """A made-up order in Telegram: its approval prints the test label. No TikTok, no order, no stock."""
+        c, mark = self.cfg, secrets.token_hex(4)
+        if self.printer() is None:
+            return 'Chưa nối máy in nhãn.'
+        if not c.tg_ready:
+            return 'Chưa nối Telegram.'
+        with self.store.connect() as db:
+            self._keep(db, 'print_trial', mark)
+        try:
+            call(c.tg_endpoint, c.tg_token, 'sendMessage', {
+                'chat_id': c.tg_chat, 'text': 'ĐƠN THỬ, không phải đơn thật\n1 bộ, 349.000đ, TikTok thu hộ khi giao\nBấm Duyệt thì máy in ra một nhãn thử. Không đặt hãng, không ghi đơn.',
+                'reply_markup': {'inline_keyboard': [[{'text': 'Duyệt, in nhãn', 'callback_data': f't:thu:{mark}'}]]}})
+        except TelegramError as exc:
+            log.warning('trial order message failed: %s', exc)
+            return 'Chưa gửi được tin Telegram. Thử lại sau ít phút.'
+        return 'Đã gửi đơn thử. Mở Telegram và bấm Duyệt.'
+
+    def trial_tap(self, mark):
+        """Returns (ok, text, link), once per message."""
+        with self.store.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            ok = self._setting(db, 'print_trial') == mark and self._setting(db, 'printer') is not None
+            if ok:
+                self._keep(db, 'print_trial', '')
+                self._keep(db, 'print_test', 'wait')
+        text = 'Đơn thử này đã duyệt rồi hoặc đã hết hiệu lực.' if not ok else (
+            'Đã duyệt đơn thử. Nhãn đang được gửi tới máy in.' if self.printer_online() else 'Đã duyệt đơn thử. Chưa thấy máy Mac, nhãn sẽ in khi máy bật.')
+        return ok, text, {'text': 'Xem máy in nhãn', 'url': f'{self.cfg.public_base}{PRINTER}'}
+
     # ------------------------------------------------------------ admin
     def label_box(self, r):
         """Label part of the order panel."""
@@ -137,7 +172,7 @@ class PrintMixin:
             state = {'wait': 'Nhãn thử đang chờ máy in.', 'sent': 'Nhãn thử đang in.', 'done': 'Nhãn thử đã in xong.'}.get(test, test or '')
             seen = 'Đang kết nối.' if self.printer_online() else 'Chưa thấy máy Mac. Nhãn sẽ chờ tới khi máy bật.'
             out.append(f'<section class="card"><h2>{e(p["name"])}</h2><p>{seen} Nối từ {e(when(p["at"]))}.</p>' + (f'<p>{e(state)}</p>' if state else '')
-                       + post('test', 'In nhãn thử') + '<div class="folds"><details><summary>Ngắt máy in</summary>'
+                       + post('trial', 'Gửi đơn thử qua Telegram') + post('test', 'In nhãn thử', cls='soft') + '<div class="folds"><details><summary>Ngắt máy in</summary>'
                        + post('off', 'Ngắt', '<small>Nhãn không tự in nữa, vẫn mở được trong từng đơn.</small>', 'soft bad', 'Ngắt máy in nhãn?') + '</details></div></section>')
         else:
             out.append('<section class="card"><h2>Chưa nối máy in</h2><p>Chạy phần cài in nhãn trên máy Mac đang nối với máy in. Trang này sẽ tự mở để đồng ý.</p></section>')
@@ -145,6 +180,8 @@ class PrintMixin:
 
     def admin_printer_action(self, action, form):
         """Returns the message to show."""
+        if action == 'trial':
+            return self.trial_send()
         with self.store.connect() as db:
             if action == 'allow' and PAIR_RE.match(form.get('pair', '')):
                 self._keep(db, 'printer', {'hash': form['pair'], 'name': form.get('name', '')[:60] or 'Máy Mac', 'at': now_iso()})
@@ -152,7 +189,7 @@ class PrintMixin:
                 self.printer_seen = 0
                 return 'Đã nối máy in. Bấm In nhãn thử để kiểm tra.'
             if action == 'off':
-                db.execute("DELETE FROM settings WHERE key IN ('printer','print_test')")
+                db.execute("DELETE FROM settings WHERE key IN ('printer','print_test','print_trial')")
                 db.execute("UPDATE tiktok_ship SET print=NULL WHERE print='wait'")
                 self.store.event(db, None, 'printer_off')
                 return 'Đã ngắt máy in nhãn.'

@@ -97,6 +97,17 @@ class ShipTests(test_channels.ChannelTests):
         self.app.cfg.tg_chat = ''; self.tt.order(REF); self.step(); self.assertIn('Đã duyệt', self.app.admin_tiktok_action('approve', {'ref': REF})); self.app.ship_once(); self.assertIsNotNone(self.rec()); self.assertIsNone(self.row()['print'])
         self.assertIn('Chưa nối máy in', self.app.print_again(REF)[1])
 
+    def test_trial_order_prints_once(self):
+        go = lambda: self.app.admin_printer_action('trial', {})
+        self.assertIn('Chưa nối máy in', go()); self.pair(); self.app.printer_seen = time.time(); self.assertIn('Gửi đơn thử', self.app.admin_printer_page({}))
+        self.assertIn('Đã gửi đơn thử', go()); self.assertIn('ĐƠN THỬ', self.said()[-1]); self.assertIsNone(self.app.print_next())
+        data = self.tg['sent'][-1]['reply_markup']['inline_keyboard'][0][0]['callback_data']
+        self.tap(data, 99); self.assertIsNone(self.app.print_next())
+        self.tap(data); job, pdf = self.app.print_next(); self.assertEqual((job, pdf[:5]), ('test', b'%PDF-'))
+        self.tap(data); self.assertIsNone(self.app.print_next())
+        with self.app.store.connect() as db: self.assertEqual([db.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0] for t in ('orders', 'tiktok_ship')], [0, 0])
+        self.app.cfg.tg_chat = ''; self.assertIn('Chưa nối Telegram', go())
+
 
 class PrinterTests(test_channels.ChannelTests):
     def web(self):

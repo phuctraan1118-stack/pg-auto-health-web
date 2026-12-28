@@ -4,8 +4,10 @@ import io
 import re
 import zipfile
 from datetime import date, datetime, timedelta
+from urllib.parse import urlencode
 from xml.sax.saxutils import escape
 
+import pgah_pages
 from pgah_admin import ADMIN, MARKETS, MARKET_SQL, VN, money, now_iso
 from pgah_channels import whole
 from pgah_icons import icon
@@ -22,15 +24,15 @@ def _day(text):
         return None
 
 
-def pick_range(query, today):
-    """(first day, last day, preset key) from the query string; seven days by default."""
+def pick_range(query, today, usual='week'):
+    """(first day, last day, preset key) from the query string, else the usual period: seven days or this month."""
     first = today.replace(day=1)
     a, b = _day(query.get('from')), _day(query.get('to'))
     if a and b:
         return min(a, b), max(a, b), 'custom'
     if query.get('range') == 'today':
         return today, today, 'today'
-    if query.get('range') == 'month':
+    if query.get('range') == 'month' or usual == 'month' and query.get('range') not in ('week', 'today', 'last', 'year'):
         return first, today, 'month'
     if query.get('range') == 'last':
         end = first - timedelta(days=1)
@@ -78,11 +80,21 @@ def short(n):
     return f'{n / 1e6:.1f}'.rstrip('0').rstrip('.').replace('.', ',') + ' tr' if n >= 1e6 else f'{n // 1000}k' if n else '0'
 
 
+def axis(top):
+    """(top of the scale, distance of its lines) for the largest amount."""
+    top = top or 1
+    step = next(s for p in range(5, 13) for s in (10 ** p, 2 * 10 ** p, 5 * 10 ** p) if top <= 4 * s)
+    return -(-top // step) * step, step
+
+
+def sold_at(r, typed):
+    """Where an order came from; `typed` holds the codes entered by hand."""
+    return 'TikTok Shop' if r['method'] == 'tiktok' else MARKETS[r['method']] if r['method'] in MARKETS else 'Zalo và điện thoại' if r['code'] in typed else 'Website, qua KOL' if r['kol_code'] else 'Website'
+
+
 def money_chart(rows, monthly):
     """rows: [(first day, figures, money of the earlier period)]. Columns for now, a mark for the earlier period."""
-    top = max(max(f['total'], w) for _, f, w in rows) or 1
-    step = next(s for p in range(5, 12) for s in (10 ** p, 2 * 10 ** p, 5 * 10 ** p) if top <= 4 * s)
-    top = -(-top // step) * step
+    top, step = axis(max(max(f['total'], w) for _, f, w in rows))
     every, last = -(-len(rows) // 6), len(rows) - 1
     side = lambda i: 'l' if i * 6 < last else 'r' if i * 6 > last * 5 else ''
     name = lambda s: f'{s:%m/%Y}' if monthly else dm(s)
@@ -207,7 +219,7 @@ class SalesMixin:
     def admin_sales_page(self, query):
         e = html.escape
         today = datetime.now(VN).date()
-        a, b, key = pick_range(query, today)
+        a, b, key = pick_range(query, today, 'month' if query.get('t') else 'week')
         pa, pb = earlier(a, b, key)
         sales, old = self._sales(a, b), self._sales(pa, pb)
         good = [x for x in sales if x[0]['fulfilment'] not in VOID]
@@ -216,25 +228,16 @@ class SalesMixin:
         now, was = self._figures(sales, costs), self._figures(old, costs)
         rest = 'Lãi' if costs else 'Còn lại'
         num = lambda n: money(n) if n >= 0 else '−' + money(-n)
-        span = lambda x, y: dm(x) if x == y and x.year == today.year else f'{dm(x)} đến {dm(y)}' if x.year == y.year == today.year else f'{x:%d/%m/%Y} đến {y:%d/%m/%Y}'
 
+        typed = self.typed_codes()
         with self.store.connect() as db:
-            typed = {r['code'] for r in db.execute("SELECT DISTINCT code FROM events WHERE kind='created_by_hand'")}
             placed = [r for r in db.execute("SELECT code, status, amount, fulfilment FROM orders WHERE substr(created_at,1,10) BETWEEN ? AND ?", (a.isoformat(), b.isoformat())) if r['code'] not in typed]
             unknown = db.execute(f"SELECT COUNT(*) FROM orders WHERE status='paid' AND method IN {MARKET_SQL} AND channel_income IS NULL AND fulfilment NOT IN ('cancelled','returned')").fetchone()[0]
             selling = {r['method']: r['n'] for r in db.execute(f"SELECT method, COUNT(*) AS n FROM orders WHERE status='cod' AND method IN {MARKET_SQL} AND fulfilment IN ('new','shipped') GROUP BY method")}
             waiting, owed = db.execute(f"SELECT COUNT(*), COALESCE(SUM(amount),0) FROM orders WHERE status='cod' AND method NOT IN {MARKET_SQL} AND fulfilment IN ('new','shipped')").fetchone()
             kols = {k['code']: k['name'] for k in db.execute('SELECT code, name FROM kols WHERE code IS NOT NULL')}
 
-        out = [f'<header><div><h1>Doanh thu</h1><p>{span(a, b)}, so với {span(pa, pb)}</p></div>'
-               f'<a class="btn soft" href="{ADMIN}/sales.xlsx?from={a}&amp;to={b}">{icon("download", 20)}Tải Excel cho kế toán</a></header>',
-               '<div class="filter"><div class="seg">' + ''.join(
-                   f'<a href="{ADMIN}/sales?range={k}"{" aria-current=page" if k == key else ""}>{label}</a>'
-                   for k, label in PRESETS) + f'</div><form method="get" action="{ADMIN}/sales"><label for="d1">Từ</label>'
-               f'<input id="d1" type="date" name="from" value="{a}" required><label for="d2">đến</label><input id="d2" type="date" name="to" value="{b}" required><button class="soft">Xem</button></form></div>']
-
-        if query.get('msg'):
-            out.append(f'<div class="msg" role="status">{e(query["msg"][:300])}</div>')
+        out = [self.money_head(query, 'shop', a, b, key)]
 
         def tile(title, k, show):
             x, y = now[k], was[k]
@@ -280,8 +283,8 @@ class SalesMixin:
             steps.append(('Tiền nhập hàng', -now['cost'], f'{now["units"]} bộ đã bán'))
         split = ('<section class="card"><h2>Tiền thu được chia ra</h2><table class="sums"><tbody>' + ''.join(
             f'<tr><td>{t}<small>{note}</small></td><td>{num(n)}</td></tr>' for t, n, note in steps)
-            + f'<tr class="on"><td><b>{rest}</b><small>{"Chưa trừ quảng cáo, lương và chi phí khác" if costs else "Chưa trừ giá nhập hàng và chi phí khác"}</small></td><td><b>{num(now["rest"])}</b></td></tr></tbody></table>'
-            + self._cost_form(costs, a, b, key) + '</section>')
+            + f'<tr class="on"><td><b>{rest}</b><small>{"Chưa trừ các khoản ở thẻ Chi phí" if costs else "Chưa trừ giá nhập hàng và chi phí khác"}</small></td><td><b>{num(now["rest"])}</b></td></tr></tbody></table>'
+            + f'<small><a href="{ADMIN}/sales?t=kho">{"Đổi giá nhập" if costs else "Nhập giá nhập một bộ để tính lãi"}</a></small></section>')
 
         def shares(title, groups, empty, note=''):
             """groups: {name: [rows]}, largest first."""
@@ -299,7 +302,7 @@ class SalesMixin:
             for r, _, _ in good:
                 g.setdefault(name(r), []).append(r)
             return g
-        where = group(lambda r: 'TikTok Shop' if r['method'] == 'tiktok' else 'Shopee' if r['method'] == 'shopee' else 'Zalo và điện thoại' if r['code'] in typed else 'Website, qua KOL' if r['kol_code'] else 'Website')
+        where = group(lambda r: sold_at(r, typed))
         pay = group(lambda r: {'momo': 'MoMo', 'cod': 'Thu khi giao (COD)', 'tiktok': 'TikTok thu hộ', 'shopee': 'Shopee thu hộ'}.get(r['method'], 'Chuyển khoản'))
         paid = [r for r in placed if r['status'] in ('paid', 'cod')]
         left = [r for r in placed if r['status'] not in ('paid', 'cod')]
@@ -328,16 +331,61 @@ class SalesMixin:
                                             f'<td class="hs">{num(-f["kol"])}</td>' + (f'<td class="hs">{num(-f["fee"])}</td>' if now['fee'] else '') + (f'<td class="hs">{num(-f["cost"])}</td>' if costs else '') + f'<td><b>{num(f["rest"])}</b></td></tr>')
             out.append(f'<section class="list"><h2>Chi tiết từng {unit}</h2><div class="scroll" tabindex="0" role="region" aria-label="Chi tiết từng {unit}"><table class="wide"><thead><tr><th>{unit.capitalize()}</th><th>Đơn</th><th>Bộ</th><th>Khách đã trả</th><th class="hs">VAT</th><th class="hs">Phí GHTK</th><th class="hs">Hoa hồng</th>{"<th class=hs>Phí sàn</th>" if now["fee"] else ""}{"<th class=hs>Tiền nhập</th>" if costs else ""}<th>{rest}</th></tr></thead><tbody>'
                        + ''.join(line(f'{s:%m/%Y}' if monthly else f'{DAYS[s.weekday()]}, {dm(s)}', f) for s, f, _ in full) + line('Tổng cộng', now, ' class="on"') + '</tbody></table></div></section>')
+        out += [self._channel_table(sales, costs, typed), self._order_table(sales, costs, typed, query, a, b, key)]
         return self._shell('Doanh thu', ''.join(out), 'sales')
+
+    def typed_codes(self):
+        """Codes of the orders entered by hand."""
+        with self.store.connect() as db:
+            return {r['code'] for r in db.execute("SELECT DISTINCT code FROM events WHERE kind='created_by_hand'")}
+
+    def _channel_table(self, sales, costs, typed):
+        """What each place of sale leaves, and what that is for one kit."""
+        groups = {}
+        for x in sales:
+            groups.setdefault(sold_at(x[0], typed), []).append(x)
+        if not groups:
+            return ''
+        num = lambda n: money(n) if n >= 0 else '−' + money(-n)
+        rows = sorted(((k, self._figures(g, costs)) for k, g in groups.items()), key=lambda x: -x[1]['rest'])
+        name = 'Lãi' if costs else 'Còn lại'
+        return (f'<section class="list"><h2>{name} theo nơi bán</h2><table class="wide"><thead><tr><th>Bán ở</th><th class="hs">Đơn</th><th>Bộ</th><th>Khách đã trả</th><th>{name}</th><th class="hs">Một bộ</th></tr></thead><tbody>' + ''.join(
+            f'<tr><td><b>{k}</b></td><td class="hs">{f["orders"]}</td><td>{f["units"]}</td><td>{num(f["total"])}</td><td class="{"gain" if f["rest"] >= 0 else "bad"}">{num(f["rest"])}</td><td class="hs">{num(f["rest"] // f["units"]) if f["units"] else "–"}</td></tr>'
+            for k, f in rows) + '</tbody></table></section>')
+
+    def _order_table(self, sales, costs, typed, query, a, b, key):
+        """Every order of the period with what is taken off it, newest first. A cancelled one shows only when it cost something."""
+        sales = [x for x in sales if x[0]['fulfilment'] not in VOID or x[0]['ship_fee']]
+        if not sales:
+            return ''
+        e = html.escape
+        num = lambda n: money(n) if n >= 0 else '−' + money(-n)
+        minus = lambda n: num(-n) if n else '0đ'
+        shown, page = pgah_pages.cut(sales[::-1], query)
+        body = ''
+        for r, day, com in shown:
+            f, market = self._figures([(r, day, com)], costs), r['method'] in MARKETS
+            state = {'returned': ', trả hàng', 'cancelled': ', đã hủy'}.get(r['fulfilment'], '')
+            ship = 'chưa có' if not market and r['ship_fee'] is None else minus(f['ship'])
+            fee = 'chưa có' if market and r['channel_income'] is None else minus(f['fee'] + f['kol'])
+            body += (f'<tr><td><a href="{ADMIN}?open={e(r["code"])}"><b>{e(r["code"])}</b></a><small>{dm(day)}, {r["qty"]} bộ{state}</small></td><td>{e(sold_at(r, typed))}</td>'
+                     f'<td>{num(f["total"])}</td><td class="hs">{minus(f["vat"])}</td><td class="hs">{ship}</td><td class="hs">{fee}</td>'
+                     + (f'<td class="hs">{minus(f["cost"])}</td>' if costs else '') + f'<td class="{"gain" if f["rest"] >= 0 else "bad"}">{num(f["rest"])}</td></tr>')
+        where = {'t': 'shop', **({'range': key} if key != 'custom' else {'from': a, 'to': b})}
+        name = 'Lãi' if costs else 'Còn lại'
+        return (f'<section class="list" id="don"><h2>{name} từng đơn</h2><div class="scroll" tabindex="0" role="region" aria-label="{name} từng đơn"><table class="wide each"><thead><tr><th>Đơn</th><th>Bán ở</th><th>Khách trả</th><th class="hs">VAT</th>'
+                f'<th class="hs">Phí GHTK</th><th class="hs">Phí sàn, KOL</th>{"<th class=hs>Tiền nhập</th>" if costs else ""}<th>{name}</th></tr></thead><tbody>{body}</tbody></table></div>'
+                + pgah_pages.bar(page, len(sales), 'đơn', lambda n: f'{ADMIN}/sales?{urlencode({**where, "page": n})}#don')
+                + '<p class="tail">Đơn ghi “chưa có” phí thì lãi còn giảm khi có phí.</p></section>')
 
     @staticmethod
     def _cost_form(costs, a, b, key):
         """The purchase price of one unit; each price counts from its own day, so old months keep theirs."""
         e = html.escape
-        back = f'<input type="hidden" name="range" value="{key}">' + (f'<input type="hidden" name="from" value="{a}"><input type="hidden" name="to" value="{b}">' if key == 'custom' else '')
+        back = f'<input type="hidden" name="t" value="kho"><input type="hidden" name="range" value="{key}">' + (f'<input type="hidden" name="from" value="{a}"><input type="hidden" name="to" value="{b}">' if key == 'custom' else '')
         today = datetime.now(VN).date()
         field = '<label for="cost">Giá nhập một bộ (đồng)</label><input id="cost" name="cost" inputmode="numeric" autocomplete="off" required placeholder="Ví dụ 180.000">'
-        hint = '<small>Tính cả hộp, tem và phí nhập về nếu có. Nếu hàng nhập có hóa đơn VAT được khấu trừ, nhập giá chưa VAT.</small>'
+        hint = '<small>Tính cả hộp, tem và phí nhập về nếu có. Nếu hàng nhập có hóa đơn VAT được khấu trừ, nhập giá chưa VAT. Nhập hàng mới ở ô Nhập hàng thì giá vốn tự đổi.</small>'
         if not costs:
             return (f'<div class="folds"><form class="cost" method="post" action="{ADMIN}/sales/cost">{back}<input type="hidden" name="since" value="{today}">'
                     f'{field}{hint}<button class="soft">Lưu và tính lãi</button></form></div>')
@@ -371,4 +419,4 @@ class SalesMixin:
         widths = (14, 14, 8, 20, 14, 12, 14, 12, 12, 12, 14, 16, 16, 14)
         return f'doanh-thu-{a}-den-{b}.xlsx', xlsx([
             ('Đơn tính doanh thu', widths, sheet([x for x in sales if x[0]['fulfilment'] not in VOID], bool(costs))),
-            ('Đơn hủy và trả hàng', widths, sheet([x for x in sales if x[0]['fulfilment'] in VOID]))])
+            ('Đơn hủy và trả hàng', widths, sheet([x for x in sales if x[0]['fulfilment'] in VOID])), *self.money_sheets(a, b)])

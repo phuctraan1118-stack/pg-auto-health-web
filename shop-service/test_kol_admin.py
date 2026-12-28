@@ -53,7 +53,8 @@ class KolAdminTests(unittest.TestCase):
         self.app.sales_cost_action({'cost': '150.000', 'since': str(old)}); self.app.sales_cost_action({'cost': '180.000đ', 'since': str(new)})
         rest = 1047000 - round(698000 / 11) - round(349000 / 11) - 50000 - 2 * 180000 - 150000
         page = self.app.admin_sales_page({'msg': '<x>'}); self.assertNotIn('<x>', page)
-        for want in ('−510.000đ', shop.money(rest), '<span>Lãi</span>', 'Giá nhập một bộ: 180.000đ', 'Tiền nhập</th>'): self.assertIn(want, page)
+        for want in ('−510.000đ', shop.money(rest), '<span>Lãi</span>', 'Tiền nhập</th>'): self.assertIn(want, page)
+        self.assertIn('Giá nhập một bộ: 180.000đ', self.app.admin_money_page({'t': 'kho'}))
         self.assertEqual(pgah_sales.cost_on(self.app.unit_costs(), old - timedelta(days=400)), 150000)
         z = zipfile.ZipFile(io.BytesIO(self.app.sales_xlsx({})[1])); s1, s2 = (z.read(f'xl/worksheets/sheet{i}.xml').decode() for i in (1, 2))
         self.assertIn('<f>SUM(M2:M3)</f><v>510000</v>', s1); self.assertIn('<f>SUM(N2:N3)</f>', s1); self.assertNotIn('Lãi', s2)

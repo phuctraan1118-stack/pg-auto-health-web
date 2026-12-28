@@ -275,6 +275,7 @@ class HomeMixin:
         e, c = html.escape, self.cfg
         with self.store.connect() as db:
             sync = self._setting(db, 'tiktok_sync') or {}
+            app_bad = any((self._setting(db, 'app_' + s) or {}).get('error') for s in self.app_sources())
             tg_bad = db.execute("SELECT 1 FROM telegram_log WHERE sent_at IS NULL AND next_at>=1e12 AND code IN (SELECT code FROM orders ORDER BY created_at DESC LIMIT 5)").fetchone()
         good, bad, off = ('good', 'Đang chạy'), ('stop', 'Có lỗi'), ('', 'Chưa nối')
         bank = off if not c.sepay_api_key or not c.sepay_dest[1] else good if c.sepay_dest[3] else ('wait', 'Đang tắt')
@@ -287,6 +288,7 @@ class HomeMixin:
             ('zalo', 'Bot Zalo và khung chat web', 'Trả lời khách tự động', None, PREFIX.replace('shop', 'zalo') + '/admin', 'Mở'),
             ('store', 'TikTok Shop', 'Sản phẩm, tồn kho và đơn hàng', tiktok, pgah_channels.CHANNELS, 'Mở'),
             ('print', 'Máy in nhãn', 'Tự in nhãn đơn TikTok sau khi duyệt', off if self.printer() is None else good if self.printer_online() else ('wait', 'Máy Mac đang tắt'), PRINTER, 'Cài đặt'),
+            ('sales', 'Doanh thu app', 'Tiền PRO từ Google Play và App Store', off if not self.app_sources() else bad if app_bad else good, f'{ADMIN}/sales?t=app', 'Mở'),
             ('user', 'Máy chủ app', 'Tài khoản người dùng app', good if c.app_api_ready else off, '', '')]
         items = []
         for pic, title, note, state, href, button in rows:

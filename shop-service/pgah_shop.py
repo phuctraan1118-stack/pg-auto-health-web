@@ -65,6 +65,8 @@ import pgah_channels
 import pgah_home
 import pgah_kol
 import pgah_sales
+import pgah_appsales
+import pgah_money
 import pgah_login
 import pgah_mail
 import pgah_review
@@ -172,9 +174,26 @@ class Config:
         self.tiktok_endpoint = env('TIKTOK_ENDPOINT', 'https://open-api.tiktokglobalshop.com').rstrip('/')
         self.tiktok_auth_endpoint = env('TIKTOK_AUTH_ENDPOINT', 'https://auth.tiktok-shops.com').rstrip('/')
         self.tiktok_authorize_url = env('TIKTOK_AUTHORIZE_URL', 'https://services.tiktokshop.com/open/authorize')
+        # Sales figures of the app, see pgah_appsales.py. Written by nhap-app.py on the server.
+        self.play_package = env('PLAY_PACKAGE', 'vn.phamgia.autohealth')
+        self.play_email, self.play_bucket, self.play_key = env('PLAY_SALES_EMAIL'), env('PLAY_SALES_BUCKET'), env('PLAY_SALES_KEY')
+        self.play_token_url = env('PLAY_TOKEN_URL', 'https://oauth2.googleapis.com/token')
+        self.play_storage_url = env('PLAY_STORAGE_URL', 'https://storage.googleapis.com')
+        self.play_api_url = env('PLAY_API_URL', 'https://androidpublisher.googleapis.com')
+        self.apple_key_id, self.apple_issuer = env('APPLE_SALES_KEY_ID'), env('APPLE_SALES_ISSUER')
+        self.apple_vendor, self.apple_key = env('APPLE_SALES_VENDOR'), env('APPLE_SALES_KEY')
+        self.apple_url = env('APPLE_API_URL', 'https://api.appstoreconnect.apple.com')
         for v in (self.kol_discount_bps, self.kol_rate_bps, self.kol_rate2_bps):
             if not 0 <= v <= 10000:
                 raise ValueError('Invalid KOL rate')
+
+    @property
+    def play_ready(self):
+        return bool(self.play_email and self.play_bucket and self.play_key)
+
+    @property
+    def apple_ready(self):
+        return bool(self.apple_key_id and self.apple_issuer and self.apple_vendor and self.apple_key)
 
     @property
     def app_api_ready(self):
@@ -299,7 +318,7 @@ class Store:
             os.makedirs(folder, exist_ok=True)
         with self.connect() as db:
             db.executescript(SCHEMA + pgah_telegram.SCHEMA + pgah_review.SCHEMA + pgah_mail.SCHEMA + pgah_login.SCHEMA
-                             + pgah_channels.SCHEMA + pgah_ttship.SCHEMA)
+                             + pgah_channels.SCHEMA + pgah_ttship.SCHEMA + pgah_appsales.SCHEMA + pgah_money.SCHEMA)
             columns = {r['name'] for r in db.execute('PRAGMA table_info(orders)')}
             if 'method' not in columns:
                 db.execute("ALTER TABLE orders ADD COLUMN method TEXT NOT NULL DEFAULT 'momo'")
@@ -531,7 +550,7 @@ def build_message(subject, text, html_body, to, reply_to=None):
 
 class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixin,
           pgah_review.ReviewMixin, pgah_mail.MailMixin, pgah_login.LoginMixin,
-          pgah_kol.KolAdminMixin, pgah_sales.SalesMixin, pgah_users.UsersMixin,
+          pgah_kol.KolAdminMixin, pgah_sales.SalesMixin, pgah_appsales.AppSalesMixin, pgah_money.MoneyMixin, pgah_users.UsersMixin,
           pgah_manual.ManualMixin, pgah_channels.ChannelsMixin, pgah_home.HomeMixin,
           pgah_ttorder.TikTokOrderMixin, pgah_ttship.TikTokShipMixin, pgah_print.PrintMixin):
     def __init__(self, cfg):
@@ -549,6 +568,8 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
         self.channel_lock = threading.RLock()
         self.channels_wake = threading.Event()
         self.ship_wake = threading.Event()
+        self.app_lock, self.app_wake = threading.Lock(), threading.Event()
+        self.app_counts_seen = 0, None
         self.printer_seen = 0
         self.mail_lock = threading.Lock()
         self.login_fails, self.login_sent, self.login_codes = {}, {}, {}
@@ -1233,7 +1254,7 @@ def make_handler(app):
                 if path == pgah_users.USERS:
                     return self.send(200, app.admin_users_page(self.query()), 'text/html; charset=utf-8')
                 if path.endswith('/sales'):
-                    return self.send(200, app.admin_sales_page(self.query()), 'text/html; charset=utf-8')
+                    return self.send(200, app.admin_money_page(self.query()), 'text/html; charset=utf-8')
                 if path.endswith('/sales.xlsx'):
                     name, data = app.sales_xlsx(self.query())
                     return self.send(200, data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -1364,9 +1385,9 @@ def make_handler(app):
                     return home(msg)
                 code = app.tiktok_code(form.get('ref', ''))
                 return self.send(303, None, extra={'Location': f'{PREFIX}/admin?' + urlencode({**({'open': code} if code else {}), 'msg': msg})})
-            if path == f'{PREFIX}/admin/sales/cost':
-                back = {k: form[k] for k in ('range', 'from', 'to') if form.get(k)}
-                return self.send(303, None, extra={'Location': f'{PREFIX}/admin/sales?{urlencode({**back, "msg": app.sales_cost_action(form)})}'})
+            if path.startswith(f'{PREFIX}/admin/sales/'):
+                back = {k: form[k][:20] for k in ('t', 'range', 'from', 'to') if form.get(k)}
+                return self.send(303, None, extra={'Location': f'{PREFIX}/admin/sales?{urlencode({**back, "msg": app.money_action(path.rsplit("/", 1)[1], form)})}'})
             if path == f'{PREFIX}/admin/telegram/test':
                 return self.send(303, None, extra={'Location': f'{PREFIX}/admin/telegram?msg={quote(app.telegram_test())}'})
             if path.startswith(f'{PREFIX}/admin/bank/'):
@@ -1396,6 +1417,7 @@ def main():
     app.start_review()
     app.start_mail()
     app.start_channels()
+    app.start_app_sales()
     app.start_ship()
     server = ThreadingHTTPServer(('127.0.0.1', cfg.port), make_handler(app))
     log.info('pgah-shop on 127.0.0.1:%s open=%s methods=%s momo_endpoint=%s', cfg.port,

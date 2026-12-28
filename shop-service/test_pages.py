@@ -17,12 +17,12 @@ class PagesTests(test_ghtk.GhtkTests):
                 o = {k: v for k, v in o.items() if k in known}
                 db.execute(f'INSERT INTO orders({",".join(o)}) VALUES({",".join("?" * len(o))})', tuple(o.values()))
                 db.execute("INSERT INTO kols(created_at,name,phone,email,status,source,token) VALUES(?,?,?,?,'pending','web',?)", (now_iso(), f'KOL {i}', f'09{i:08d}', f'k{i}@example.com', f't{i}'))
-    def codes(self, **q): return re.findall(r'<small class="code">(PG\d+),', self.app.admin_orders_page({'tab': 'done', **q}))
+    def codes(self, **q): return re.findall(r'<td class="hs code">(PG\d+)<', self.app.admin_orders_page({'tab': 'done', **q}))
     def test_every_order_is_on_exactly_one_page(self):
         self.fill(230); seen = [c for n in range(1, 11) for c in self.codes(page=str(n))]
         self.assertEqual(len(seen), 230); self.assertEqual(len(set(seen)), 230); self.assertEqual(self.codes(page='99'), self.codes(page='10')); self.assertEqual(self.codes(page='x'), self.codes())
         page = self.app.admin_orders_page({'tab': 'done', 'page': '5'}); self.assertIn('101 đến 125 trong 230 đơn', page); self.assertIn('tab=done&amp;page=6', page); self.assertIn('page=5&amp;open=', page)
-        self.assertIn(seen[180], self.codes(open=seen[180]))       # after an action: the page that holds the order
+        one = self.app.admin_orders_page({'tab': 'done', 'page': '8', 'open': seen[180]}); self.assertIn(seen[180], one); self.assertRegex(one, r'class="back" href="[^"]*page=8')
         found = self.app.admin_orders_page({'q': 'Khách', 'page': '2'}); self.assertIn('26 đến 50 trong 230 đơn', found); self.assertIn('q=Kh%C3%A1ch&amp;page=3', found)
     def test_kols(self):
         self.fill(30); page = self.app.admin_kol_page({'tab': 'pending', 'page': '2'}); self.assertIn('26 đến 30 trong 30 KOL', page); self.assertEqual(page.count('Xem và duyệt'), 5)

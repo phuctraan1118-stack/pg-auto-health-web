@@ -8,6 +8,7 @@ the environment (systemd EnvironmentFile), never from this repository.
 Endpoints
   GET  /api/shop/health                 liveness
   GET  /api/shop/product                price, shipping fee, open/closed
+  GET  /api/shop/wards?q=...            wards by present or old name
   POST /api/shop/orders                 create order + MoMo payment link
   GET  /api/shop/orders/<code>          payment status (no personal data)
   POST /api/shop/momo/ipn               MoMo server-to-server result (IPN)
@@ -57,6 +58,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import pgah_address
 import pgah_admin
 import pgah_bank
 import pgah_channels
@@ -478,6 +480,7 @@ def validate_order(data, cfg):
         errors['method'] = 'Chọn phương thức thanh toán.'
     return errors, dict(method=method, name=name, phone=phone, email=email, address=address,
                         ward=ward, district=district, province=province,
+                        ward_picked=int(data.get('ward_picked') in (1, '1', True)),
                         note=note, qty=qty)
 
 
@@ -632,9 +635,9 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
                  amount, order['name'], order['phone'], order['email'], order['address'],
                  order['ward'], order['district'], order['province'], order['note'], ip, code,
                  order['method']))
-            db.execute('UPDATE orders SET vat_rate_bps=?, vat_amount=?, discount_bps=?,'
+            db.execute('UPDATE orders SET ward_picked=?, vat_rate_bps=?, vat_amount=?, discount_bps=?,'
                        ' discount_amount=?, kol_code=?, vat_included=? WHERE code=?',
-                       (c.vat_rate_bps, totals['vat_amount'], totals['discount_bps'],
+                       (order['ward_picked'], c.vat_rate_bps, totals['vat_amount'], totals['discount_bps'],
                         totals['discount_amount'], kol_code, int(totals['vat_included']), code))
             self.store.event(db, code, 'created', {'amount': amount, 'qty': order['qty'],
                                                    'method': order['method'], 'kol': kol_code})
@@ -1166,6 +1169,9 @@ def make_handler(app):
                 return self.send(200, {'ok': True, 'open': app.cfg.accepting})
             if path == f'{PREFIX}/product':
                 return self.send(200, app.product())
+            if path == f'{PREFIX}/wards':               # the address box of the checkout and of the admin
+                hits = pgah_address.search(clean(self.query().get('q'), 120))
+                return self.send(200, [h._asdict() for h in hits], cache='public, max-age=3600')
             if path.startswith(f'{PREFIX}/orders/'):
                 status, payload = app.status(path.rsplit('/', 1)[1])
                 return self.send(status, payload)
@@ -1245,7 +1251,7 @@ def make_handler(app):
                         return self.send(303, None, extra={'Location': f'{PREFIX}/admin?tab=ship'})
                     return self.send(200, page, 'text/html; charset=utf-8')
                 query = self.query()
-                if not query.keys() & {'tab', 'open', 'q', 'page'}:
+                if not query.keys() & {'tab', 'open', 'q', 'page', 'pay'}:
                     return self.send(200, app.admin_home_page(clean(query.get('msg'), 900)), 'text/html; charset=utf-8')
                 return self.send(200, app.admin_orders_page(query), 'text/html; charset=utf-8')
             return self.send(404, {'error': 'not_found'})

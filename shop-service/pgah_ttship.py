@@ -18,7 +18,7 @@ import time
 from datetime import datetime
 
 from pgah_admin import ADMIN, VN, money, now_iso
-from pgah_review import PROVINCE, bare_province
+from pgah_address import PROVINCE, bare_province
 from pgah_telegram import RETRY_SECONDS, TelegramError, call
 from pgah_tiktok import TikTokError, TikTokUnknown
 from pgah_ttorder import ORDER_URL

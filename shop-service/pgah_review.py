@@ -1,28 +1,28 @@
-"""Hold orders with an unusual address until the owner approves them, in Telegram or in the admin.
+"""Hold orders with an unusual address until the owner chooses the ward or lets them pass, in Telegram or in the admin.
 
 An approval belongs to the exact phone, address, ward and province it was given for: any edit
 asks again. Approving only unlocks the "create shipment" button; it never creates a shipment.
 Telegram messages carry the delivery address but no buyer name or phone (owner's decision, 23/12/2026).
 """
 import hashlib
-import html
 import logging
 import os
 import re
 import threading
 import time
-import unicodedata
 from datetime import datetime
 
+import pgah_address
 import pgah_ghtk
-from pgah_admin import ADMIN, MARKETS, MARKET_SQL, PAYABLE, now_iso
+from pgah_address import PROVINCE, bare_province, plain
+from pgah_admin import ADMIN, MARKETS, MARKET_SQL, PAYABLE, now_iso, refusal
 from pgah_ghtk import GhtkError, GhtkUnknown
 from pgah_telegram import MAX_AGE, RETRY_SECONDS, TelegramError, call
-from pgah_wards import WARDS
 
 log = logging.getLogger('pgah-shop.review')
 PAUSE_FILE = '/run/pgah-telegram-pause'   # nhap-telegram.py is reading the bot's messages
 PARTS = ('phone', 'address', 'ward', 'province')
+MAX_CHOICES = 6           # more places than this are chosen in the admin
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS address_review (
@@ -37,55 +37,28 @@ CREATE TABLE IF NOT EXISTS address_review (
 );
 """
 
-# Province names before July 2025 -> today's province.
-OLD = {'Kiên Giang': 'An Giang', 'Bắc Giang': 'Bắc Ninh', 'Bạc Liêu': 'Cà Mau', 'Sóc Trăng': 'Cần Thơ', 'Hậu Giang': 'Cần Thơ',
-       'Quảng Nam': 'Đà Nẵng', 'Phú Yên': 'Đắk Lắk', 'Bình Phước': 'Đồng Nai', 'Tiền Giang': 'Đồng Tháp', 'Bình Định': 'Gia Lai',
-       'Hải Dương': 'Hải Phòng', 'Thừa Thiên Huế': 'Huế', 'Thái Bình': 'Hưng Yên', 'Ninh Thuận': 'Khánh Hòa', 'Yên Bái': 'Lào Cai',
-       'Đắk Nông': 'Lâm Đồng', 'Bình Thuận': 'Lâm Đồng', 'Hà Nam': 'Ninh Bình', 'Nam Định': 'Ninh Bình', 'Vĩnh Phúc': 'Phú Thọ',
-       'Hòa Bình': 'Phú Thọ', 'Kon Tum': 'Quảng Ngãi', 'Quảng Bình': 'Quảng Trị', 'Long An': 'Tây Ninh', 'Bắc Kạn': 'Thái Nguyên',
-       'Bình Dương': 'Hồ Chí Minh', 'Bà Rịa - Vũng Tàu': 'Hồ Chí Minh', 'Vũng Tàu': 'Hồ Chí Minh', 'Sài Gòn': 'Hồ Chí Minh',
-       'HCM': 'Hồ Chí Minh', 'Hà Giang': 'Tuyên Quang', 'Bến Tre': 'Vĩnh Long', 'Trà Vinh': 'Vĩnh Long'}
-
-
-def plain(text):
-    """Lower case without accents or punctuation, for comparing what people type."""
-    text = unicodedata.normalize('NFD', str(text or '').casefold().replace('đ', 'd'))
-    return ' '.join(re.sub(r'[^a-z0-9]+', ' ', ''.join(ch for ch in text if not unicodedata.combining(ch))).split())
-
-
-def bare_province(text):
-    return re.sub(r'^(tinh|thanh pho|tp) ', '', plain(text))
-
-
-PROVINCE = {plain(name): name for name in WARDS} | {plain(old): new for old, new in OLD.items()}
 PLACE_RE = re.compile(r'\b(so nha|duong|pho|ngo|ngach|hem|kiet|ap|thon|xom|to dan pho|khu|kdt|kcn|kdc|ccn|lo|toa nha|chung cu|quoc lo|dai lo|cho'
                       r'|cang|truong|benh vien|cong ty|ubnd|uy ban|buu dien|cua hang|tiem|garage|gara|ban|buon|lang|to)\b')
-
-
-def full_ward(ward, province):
-    """The official name of a ward typed without its type, or None when it is not certain."""
-    names = WARDS.get(PROVINCE.get(bare_province(province)), [])
-    bare = lambda name: re.sub(r'^(Phường|Xã|Đặc khu) ', '', name)
-    same = lambda name: unicodedata.normalize('NFC', name).casefold()
-    found = [n for n in names if same(bare(n)) == same(ward)] or [n for n in names if plain(bare(n)) == plain(ward)]
-    return found[0] if len(found) == 1 else None
 
 
 def address_problems(o):
     """Reasons an address (already through clean_order) needs the owner's eye."""
     out = []
-    ward, address = plain(o['ward']), plain(o['address'])
-    if not ward:
+    address, hits = plain(o['address']), o['hits']
+    if not plain(o['ward']):
         out.append('Chưa có phường/xã.')
-    elif not re.match(r'(phuong|xa|dac khu) \w', ward):
-        out.append(f'"{o["ward"]}" thiếu chữ Phường, Xã hoặc Đặc khu.')
+    elif len(hits) > 1:
+        split = len({h.was for h in hits}) == 1
+        out.append(f'“{o["ward"]}” đã chia thành {len(hits)} nơi, chọn một.' if split else f'Có {len(hits)} nơi tên “{o["ward"]}” ở {hits[0].province}, chọn một.')
+    elif not hits and PROVINCE.get(bare_province(o['province'])):
+        out.append(f'Không có “{o["ward"]}” ở {o["province"]}. Chọn lại phường/xã.')
     if len(address) < 6:
         out.append('Địa chỉ quá ngắn.')
     elif not re.search(r'\d', address) and not PLACE_RE.search(address):
         out.append('Địa chỉ không có số nhà, tên đường hay khu nào.')
     chosen = PROVINCE.get(bare_province(o['province']))
     if not chosen:
-        out.append(f'Không nhận ra tỉnh/thành phố "{o["province"]}".')
+        out.append(f'Không nhận ra tỉnh/thành phố “{o["province"]}”.')
     else:
         # Only a whole comma-separated part or "tỉnh X" counts: many streets are named after provinces.
         named = [bare_province(part) for part in o['address'].split(',')]
@@ -115,15 +88,17 @@ class ReviewMixin:
         row = db.execute('SELECT * FROM address_review WHERE code=?', (r['code'],)).fetchone()
         reasons = address_problems(o)
         if row and row['refused_mark'] == m:
-            reasons.append(f'GHTK từ chối: {row["refused"]}')
+            reasons.append(refusal(row['refused']))
         choices = []
         if reasons:
-            full = full_ward(o['ward'], o['province']) if o['ward'] and not re.match(r'(phuong|xa|dac khu) \w', plain(o['ward'])) else None
-            if full:
-                choices.append((f'Duyệt, ghi là {full}', full))
-            choices.append(('Duyệt, giữ nguyên' if full else 'Duyệt địa chỉ này', o['ward']))
+            hits = o['hits'] if 1 < len(o['hits']) <= MAX_CHOICES else []
+            apart = len({h.was for h in hits}) > 1           # several places of one name: say which district each was in
+            choices = [(f'{h.ward} ({h.was.split(", ")[1]} cũ)' if apart and h.was else h.ward, h.ward) for h in hits] or ([] if len(o['hits']) > 1 or not o['ward'] else [('Vẫn gửi với địa chỉ này', o['ward'])])
+        typed = r['ward'] or ''
+        moved = typed if len(o['hits']) == 1 and pgah_address.full(typed) != pgah_address.full(o['ward']) else ''
         return {'locked': bool(reasons) and not (row and row['ok_mark'] == m), 'reasons': reasons, 'mark': m,
-                'choices': choices, 'order': o}
+                'choices': choices, 'order': o, 'split': len(o['hits']) > 1, 'moved': moved,
+                'also': [] if reasons or moved or o.get('ward_picked') else pgah_address.also(o['ward'], o['province'])}
 
     def address_approve(self, code, asked, choice):
         """The owner accepts the address as shown when `asked` was made, with one of its ward names."""
@@ -131,24 +106,24 @@ class ReviewMixin:
             db.execute('BEGIN IMMEDIATE')
             r = db.execute('SELECT * FROM orders WHERE code=?', (code,)).fetchone()
             if r is None or r['method'] in MARKETS or r['ship_label'] or r['ship_state'] or r['status'] not in PAYABLE or r['fulfilment'] != 'new':
-                return False, f'{code} không còn chờ duyệt địa chỉ.'
+                return False, f'{code} không còn chờ chọn địa chỉ.'
             v = self.address_review(r, db)
             if v['mark'] != asked:
                 return False, f'Địa chỉ của {code} đã được sửa sau tin này. Xem lại địa chỉ mới.'
             if not v['locked']:
-                return True, f'{code}: địa chỉ đã được duyệt trước đó.'
+                return True, f'{code}: địa chỉ này đã xong trước đó.'
             try:
                 ward = v['choices'][int(choice)][1]
             except (ValueError, IndexError, TypeError):
                 return False, 'Lựa chọn không hợp lệ.'
-            if ward != v['order']['ward']:
-                db.execute('UPDATE orders SET ward=?, updated_at=? WHERE code=?', (ward, now_iso(), code))
-                self.store.event(db, code, 'address_edited', {'ward': r['ward']})
+            if v['split']:
+                db.execute('UPDATE orders SET ward=?, province=?, ward_picked=1, updated_at=? WHERE code=?', (ward, v['order']['province'], now_iso(), code))
+                self.store.event(db, code, 'address_edited', {'ward': r['ward'], 'province': r['province']})
             m = mark({**v['order'], 'ward': ward})
             db.execute('INSERT INTO address_review(code,ok_mark,ok_at) VALUES(?,?,?) ON CONFLICT(code) DO UPDATE SET'
                        ' ok_mark=excluded.ok_mark, ok_at=excluded.ok_at, refused_mark=NULL, refused=NULL', (code, m, now_iso()))
             self.store.event(db, code, 'address_approved', {'mark': m})
-        return True, f'{code}: đã duyệt địa chỉ' + (f', ghi là {ward}' if ward != (r['ward'] or '') else '') + '. Giờ tạo vận đơn được.'
+        return True, f'{code}: ' + (f'đã chọn {ward}' if v['split'] else 'giữ nguyên địa chỉ') + '. Giờ gửi hàng được.'
 
     def address_refused(self, db, r, message):
         """GHTK refused to create the shipment: lock the order again until the owner decides."""
@@ -157,19 +132,9 @@ class ReviewMixin:
                    (r['code'], mark(pgah_ghtk.clean_order(r)), message[:200]))
         self.telegram_wake.set()
 
-    def review_box(self, r, v):
-        """The approval box of the order panel."""
-        e = html.escape
-        forms = ''.join(self._post('approve', r['code'], e(text), 'main' if i == 0 else 'soft',
-                                   f'<input type="hidden" name="mark" value="{v["mark"]}"><input type="hidden" name="choice" value="{i}">')
-                        for i, (text, _) in enumerate(v['choices']))
-        return ('<div class="msg note"><b>Địa chỉ cần duyệt trước khi tạo vận đơn</b><ul>'
-                + ''.join(f'<li>{e(x)}</li>' for x in v['reasons']) + f'</ul></div><div class="acts">{forms}</div>'
-                '<small>Địa chỉ sai thì sửa ở mục Sửa người nhận bên dưới. Duyệt chỉ mở nút tạo, chưa đăng đơn.</small>')
-
     # ------------------------------------------------------------ Telegram
     def review_text(self, r, o, reasons):
-        text = '\n'.join([f'Địa chỉ cần duyệt: {r["code"]}', '', ', '.join(x for x in (o['address'], o['ward'], o['province']) if x), '',
+        text = '\n'.join([f'Địa chỉ cần chọn lại: {r["code"]}', '', ', '.join(x for x in (o['address'], o['ward'], o['province']) if x), '',
                           'Lý do:'] + [f'• {x}' for x in reasons])
         if len(r['name'] or '') > 3:             # buyers sometimes type their name or phone into the address
             text = re.sub(re.escape(r['name']), '[ẩn tên]', text, flags=re.I)
@@ -233,7 +198,7 @@ class ReviewMixin:
             ok, text, more = self.tiktok_tap(tiktok[1], tiktok[2])
         else:
             ok, text = self.address_approve(m[1], m[2], m[3])
-            more = {'text': 'Mở để tạo vận đơn', 'url': f'{c.public_base}{ADMIN}?open={m[1]}'}
+            more = {'text': 'Mở để gửi hàng', 'url': f'{c.public_base}{ADMIN}?open={m[1]}'}
         for method, payload in [('answerCallbackQuery', {'callback_query_id': q.get('id'), 'text': text[:190], 'show_alert': not ok})] + ([
                 ('editMessageText', {'chat_id': c.tg_chat, 'message_id': message.get('message_id'), 'text': text,
                                      'reply_markup': {'inline_keyboard': [[more]]}})] if ok else []):

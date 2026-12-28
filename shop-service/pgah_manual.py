@@ -5,11 +5,10 @@ delivery time as paid_at, so revenue never counts money that GHTK has not collec
 """
 import html
 
-from pgah_admin import ADMIN, EMAIL_RE, LABEL_RE, bucket, money, now_iso
-from pgah_review import WARDS, plain
+from pgah_admin import ADMIN, LABEL_RE, bucket, money, now_iso, ward_picker
 
 MAX_QTY = 50
-FIELDS = ('code', 'name', 'phone', 'email', 'address', 'ward', 'province', 'qty', 'pay', 'label', 'note', 'mail', 'force')
+FIELDS = ('code', 'name', 'phone', 'email', 'address', 'ward', 'province', 'ward_picked', 'was', 'qty', 'pay', 'label', 'note', 'mail', 'force')
 
 
 class ManualMixin:
@@ -59,7 +58,7 @@ class ManualMixin:
                    sku=self.cfg.sku, unit_price=self.cfg.price, shipping_fee=t['shipping_fee'], amount=t['amount'],
                    vat_rate_bps=t['vat_rate_bps'], vat_amount=t['vat_amount'], vat_included=int(t['vat_included']),
                    momo_request_id=code, notified=1 if mail else 2,      # 2: the owner chose not to mail
-                   **{k: o[k] for k in ('qty', 'name', 'phone', 'email', 'address', 'ward', 'district', 'province', 'note')},
+                   **{k: o[k] for k in ('qty', 'name', 'phone', 'email', 'address', 'ward', 'district', 'province', 'ward_picked', 'note')},
                    method='cod' if cod else 'bank')
         with self.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -107,10 +106,6 @@ class ManualMixin:
             note = f'<small class="bad" role="alert">{e(errors[k])}</small>' if k in errors else f'<small>{hint}</small>' if hint else ''
             return f'<div class="f-{k}"><label for="n-{k}">{title}</label>{control}{note}</div>'
 
-        places = sorted(WARDS, key=plain)
-        chosen = f['province'] if f['province'] in places else ''
-        province = ('<select id="n-province" name="province" required><option value="">Chọn</option>' + ''.join(
-            f'<option{" selected" if p == chosen else ""}>{e(p)}</option>' for p in places) + '</select>')
         pay = ''.join(f'<label><input type="radio" name="pay" value="{v}"{" checked" if (f["pay"] == "bank") == (v == "bank") else ""}>{t}</label>'
                       for v, t in (('cod', 'Thu COD'), ('bank', 'Đã chuyển khoản')))
         force = ('<label class="check"><input type="checkbox" name="force" value="1"><span>Gắn dù GHTK ghi khác</span></label>'
@@ -118,27 +113,30 @@ class ManualMixin:
         ready = self.cfg.ghtk_ready
         t = self.totals(1)
         more = {'label', 'note'} & (set(errors) | {k for k in ('label', 'note') if f[k]})
-        main = ('<header><div><h1>Thêm đơn</h1><p>Dán tin nhắn Zalo của khách, hệ thống tự điền.</p></div></header>'
+        place = errors.get('ward') or errors.get('province') or errors.get('address')
+        main = ('<header><div><h1>Thêm đơn</h1><p>Dán tin nhắn của khách, hệ thống tự điền.</p></div></header>'
                 + self.new_order_tabs('zalo')
                 + ('<div class="msg note" role="alert">' + e(errors.get('code') or 'Chưa lưu đơn. Xem lại ô có dòng chữ đỏ.') + '</div>' if errors else '')
                 + f'<form class="new" method="post" action="{ADMIN}/new" data-price="{self.cfg.price}" data-ship="{t["shipping_fee"] or 0}"><input type="hidden" name="code" value="{e(f["code"])}">'
-                '<section class="card"><div class="grid"><div class="f-note"><label for="n-paste">Tin nhắn của khách</label>'
-                '<textarea id="n-paste" maxlength="2000" rows="4" autocomplete="off" placeholder="Tên, số điện thoại, email, địa chỉ, số bộ"></textarea></div>'
-                + field('name', 'Người nhận') + field('phone', 'Số điện thoại')
-                + field('email', 'Email', hint='Để trống nếu khách không có') + field('address', 'Số nhà, đường, khóm/ấp')
-                + field('ward', 'Phường/Xã') + field('province', 'Tỉnh/Thành phố', province) + '</div></section>'
-                f'<section class="card"><h2>Đơn hàng</h2><div class="bar"><div><label for="n-qty">Số bộ ELM327</label><small>{money(self.cfg.price)} một bộ, đã gồm VAT</small></div>'
+                '<section class="card"><label for="n-paste">Tin nhắn của khách</label>'
+                '<textarea id="n-paste" maxlength="2000" rows="6" autocomplete="off" placeholder="Dán tên, số điện thoại, địa chỉ, số bộ vào đây"></textarea>'
+                f'<button type="button" class="soft" id="n-hand"{" hidden" if form else ""}>Nhập tay</button></section>'
+                f'<section class="card" id="n-got"{"" if form else " hidden"}><h2>Kiểm tra lại</h2><div class="grid">'
+                + field('name', 'Người nhận') + field('phone', 'Số điện thoại') + '</div>'
+                + ward_picker(f) + (f'<small class="bad" role="alert">{e(place)}</small>' if place else '')
+                + '<div class="grid">' + field('email', 'Email', hint='Để trống nếu khách không có') + '</div>'
+                f'<div class="bar"><div><label for="n-qty">Số bộ ELM327</label><small>{money(self.cfg.price)} một bộ, đã gồm VAT</small></div>'
                 f'<div class="step"><button type="button" data-d="-1" aria-label="Bớt một bộ">−</button><input id="n-qty" name="qty" value="{e(f["qty"])}"{EXTRA["qty"]}>'
                 '<button type="button" data-d="1" aria-label="Thêm một bộ">+</button></div></div>'
                 + (f'<small class="bad" role="alert">{e(errors["qty"])}</small>' if 'qty' in errors else '')
                 + f'<fieldset class="seg" aria-label="Thanh toán">{pay}</fieldset>'
-                '<dl class="sum"><dt id="n-what">Khách trả</dt><dd><b id="n-sum"></b></dd>' + ('<dt>Phí GHTK, shop trả</dt><dd id="n-fee">Xem khi gửi hàng</dd>' if ready else '') + '</dl>'
+                '<dl class="sum"><dt id="n-what">Khách trả</dt><dd><b id="n-sum"></b></dd></dl>'
                 + (f'<label class="check"><input type="checkbox" name="mail" value="1"{" checked" if f["mail"] == "1" else ""}>'
                    '<span>Gửi mail đặt hàng cho khách</span></label>' if self.mail_ready else '')
                 + f'<details{" open" if more else ""}><summary>Ghi chú, vận đơn đã tạo sẵn</summary><div class="links">'
                 + field('note', 'Ghi chú cho bưu tá') + field('label', 'Mã vận đơn GHTK đã tạo', hint='Chỉ điền khi đã đăng đơn này trên GHTK') + force + '</div></details>'
                 # Enter in a field presses the first button of the form, so that one must not cost anything.
-                + ('<div class="save"><button class="soft">Chỉ lưu, gửi sau</button><button name="send" value="1">Lưu và gửi GHTK</button></div>'
+                + ('<div class="save"><button class="soft">Chỉ lưu, gửi sau</button><button name="send" value="1" id="n-send" data-text="Lưu và gửi GHTK">Lưu và gửi GHTK</button></div>'
                    '<small>Gửi GHTK là đăng đơn thật, shop trả phí.</small>' if ready else '<div class="save"><button>Lưu đơn</button></div>')
                 + '</section></form>')
         return self._shell('Thêm đơn', main, '')
@@ -153,5 +151,4 @@ class ManualMixin:
 
 
 EXTRA = {'name': ' required autocomplete="off"', 'phone': ' required type="tel" autocomplete="off"', 'email': ' type="email" autocomplete="off"',
-         'address': ' required', 'ward': ' required',
          'qty': f' type="number" min="1" max="{MAX_QTY}" required', 'label': ' autocomplete="off"'}

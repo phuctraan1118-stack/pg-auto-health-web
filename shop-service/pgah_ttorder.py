@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 from pgah_admin import ADMIN, MARKETS, bucket, money, now_iso, when
 from pgah_channels import HAND, whole
 from pgah_icons import icon
-from pgah_review import WARDS, plain
+from pgah_address import WARDS, plain
 
 NEW = {m: f'{ADMIN}/new/{m}' for m in MARKETS}
 ACTION = ADMIN + '/market'

@@ -66,14 +66,14 @@ class ManualTests(test_ghtk.GhtkTests):
     def test_checks(self):
         for bad in (dict(name='x'), dict(phone='123'), dict(email='x@y'), dict(address='1'), dict(ward=''), dict(province=''), dict(qty='0'), dict(qty='51'), dict(qty='a'), dict(code='X')):
             code, err = self.save(**bad); self.assertIsNone(code); self.assertIn(next(iter(bad)), err)
-        page = self.app.admin_manual_page({**FORM, 'phone': '1"><i>'}, {'phone': 'sai'}); self.assertIn('Khách &lt;b&gt;COD', page); self.assertNotIn('"><i>', page); self.assertIn('<option selected>Đà Nẵng', page)
+        page = self.app.admin_manual_page({**FORM, 'phone': '1"><i>'}, {'phone': 'sai'}); self.assertIn('Khách &lt;b&gt;COD', page); self.assertNotIn('"><i>', page); self.assertIn('name="province" value="Đà Nẵng"', page)
         self.assertEqual(self.save(qty='7')[0], 'PG55555555'); self.assertEqual(self.row('PG55555555')['amount'], 2443000)
     def test_without_mail(self):
         a, _ = self.save(mail=''); b, _ = self.save(code='PG66666666', email='', mail='1'); c, _ = self.save(code='PG77777777', mail='', pay='bank'); self.app.start_mail(); time.sleep(.3); self.assertEqual(self.mails, [])
         self.assertIn('Chưa gửi', self.page(a)); self.assertIn('không để lại email', self.page(b)); self.assertEqual((self.row(c)['status'], self.revenue()), ('paid', 349000))
         self.assertIn('đã gửi', self.app.admin_ship_action('mail', {'code': a, 'kind': 'paid', 'email': 'k@x.vn'}, {})[0]); self.assertIn('KHI NHẬN HÀNG', self.mail()[2])
     def test_address_review_and_bulk(self):
-        code, _ = self.save(ward='Hải Châu'); self.assertIn('cần duyệt', self.app.ship_create(code)[1]); v = self.app.address_review(self.row(code))
+        code, _ = self.save(ward='Bùi Hữu Nghĩa', province='Cần Thơ'); self.assertIn('cần xem lại', self.app.ship_create(code)[1]); v = self.app.address_review(self.row(code)); self.assertEqual(len(v['choices']), 2)
         self.assertTrue(self.app.address_approve(code, v['mark'], '0')[0]); self.assertIn('thu hộ 349.000đ', self.app.admin_ship_review([code])); self.assertTrue(self.app.ship_create(code)[0])
     def test_attach_later_and_cancel(self):
         self.fake.tracking['a12345'] = {**TRACK, 'label_id': 'a12345'}; code, _ = self.save(); self.assertTrue(self.app.ship_link(code, 'a12345')[0]); self.assertEqual(self.row(code)['ship_cod'], 349000)

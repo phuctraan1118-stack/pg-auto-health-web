@@ -11,20 +11,17 @@ GOOD = dict(phone='0912345678', address='12 Đường Lê Lợi', ward='Phườn
 class ProblemTests(unittest.TestCase):
     def find(self, **kw): return rv.address_problems(pgah_ghtk.clean_order({**GOOD, **kw}))
     def test_normal_addresses_pass(self):
-        for kw in ({}, dict(ward='P. Phú Mỹ'), dict(ward='x. Bến Lức', province='Tây Ninh'), dict(ward='phường 5'), dict(phone='+84 912 345 678'),
+        for kw in ({}, dict(ward='P. Phú Mỹ'), dict(ward='x. Bến Lức', province='Tây Ninh'), dict(ward='Phú Hữu'), dict(ward='phường 5', address='12 Lê Lợi, quận 3'), dict(phone='+84 912 345 678'),
                    dict(phone='02723888999'), dict(address='12 Đường Hà Nội'), dict(address='45 Điện Biên Phủ'), dict(address='Ấp Bình Hòa'),
-                   dict(address='7 Lê Lợi, Bình Dương'), dict(address='Số 3, TP Hồ Chí Minh'), dict(province='Thừa Thiên Huế'), dict(province='Tỉnh Đắk Lắk'),
-                   dict(address='Hải quan cảng, KCN Phú Mỹ 1, đường Trần Hưng Đạo,, Phú Mỹ'), dict(province='Thành phố Đà Nẵng')):
+                   dict(address='7 Lê Lợi, Bình Dương'), dict(address='Số 3, TP Hồ Chí Minh'), dict(ward='Phường Thuận Hóa', province='Thừa Thiên Huế'), dict(ward='Phường Buôn Ma Thuột', province='Tỉnh Đắk Lắk'),
+                   dict(address='Hải quan cảng, KCN Phú Mỹ 1, đường Trần Hưng Đạo,, Phú Mỹ'), dict(ward='Hải Châu', province='Thành phố Đà Nẵng')):
             self.assertEqual(self.find(**kw), [], kw)
     def test_unusual_addresses(self):
-        for kw, word in ((dict(ward='Phú Mỹ'), 'thiếu chữ'), (dict(ward=''), 'Chưa có'), (dict(ward='Phường'), 'thiếu chữ'), (dict(address='A 1'), 'quá ngắn'),
+        for kw, word in ((dict(ward='Phú Mỹ'), 'Có 4 nơi tên “Phú Mỹ”'), (dict(ward=''), 'Chưa có'), (dict(ward='Phường'), 'Không có “Phường”'), (dict(ward='phường 5'), 'chọn một'), (dict(ward='Xã Không Có'), 'Chọn lại phường/xã'), (dict(address='A 1'), 'quá ngắn'),
                          (dict(address='gần nhà thờ lớn'), 'không có số nhà'), (dict(address='12 Lê Lợi, Hà Nội'), 'nhắc tới Hà Nội'),
                          (dict(address='12 Lê Lợi, tỉnh Long An'), 'nhắc tới Tây Ninh'), (dict(address='12 Lê Lợi tp Đà Nẵng'), 'nhắc tới Đà Nẵng'),
                          (dict(province='Paris'), 'Không nhận ra'), (dict(phone='12345'), 'Số điện thoại'), (dict(phone='0112345678'), 'Số điện thoại')):
             out = self.find(**kw); self.assertEqual(len(out), 1, (kw, out)); self.assertIn(word, out[0])
-    def test_ward_names(self):
-        self.assertEqual(rv.full_ward('Phú Mỹ', 'TP. Hồ Chí Minh'), 'Phường Phú Mỹ'); self.assertEqual(rv.full_ward('ben luc', 'Tây Ninh'), 'Xã Bến Lức')
-        self.assertEqual(rv.full_ward('Bến Lức', 'Long An'), 'Xã Bến Lức'); self.assertIsNone(rv.full_ward('Không Có', 'Tây Ninh')); self.assertIsNone(rv.full_ward('Phú Mỹ', 'Paris'))
 
 
 class ReviewTests(test_ghtk.GhtkTests):
@@ -40,12 +37,12 @@ class ReviewTests(test_ghtk.GhtkTests):
 
     def test_message_then_tap_unlocks_but_does_not_ship(self):
         c = self.bad(address='12 Lê Lợi, gọi 0912 345 678 gặp khách bí mật'); page = self.app.admin_orders_page({'open': c})
-        self.assertNotIn('Gửi hàng, phí', page); self.assertIn('Duyệt, ghi là Phường Phú Mỹ', page); self.assertIn('Địa chỉ cần duyệt trước', page)
-        self.assertIn('cần duyệt trước', self.app.admin_ship_review([c])); self.assertIn('cần duyệt', self.app.ship_create(c)[1]); self.assertEqual(self.fake.posts, [])
+        self.assertNotIn('Gửi hàng, phí', page); self.assertIn('Có 4 nơi tên “Phú Mỹ”', page); self.assertIn('Tân Mỹ (Quận 7 cũ)', page)
+        self.assertIn('cần chọn lại trước', self.app.admin_ship_review([c])); self.assertIn('cần xem lại', self.app.ship_create(c)[1]); self.assertEqual(self.fake.posts, [])
         self.app.review_once(); self.app.review_once(); self.assertEqual(len(self.tg['sent']), 1); text = self.tg['sent'][0]['text']
-        for want in (c, '12 Lê Lợi', 'Phú Mỹ, TP. Hồ Chí Minh', 'thiếu chữ', '[ẩn số]', '[ẩn tên]'): self.assertIn(want, text)
+        for want in (c, '12 Lê Lợi', 'Phú Mỹ, TP. Hồ Chí Minh', 'Có 4 nơi tên', '[ẩn số]', '[ẩn tên]'): self.assertIn(want, text)
         for secret in ('0912', 'Bí Mật', 'bí mật', 'k@x.vn'): self.assertNotIn(secret, str(self.tg['sent']))
-        self.assertLessEqual(len(self.button()['callback_data'].encode()), 64); self.assertIn('?open=' + c, self.button(2)['url'])
+        self.assertLessEqual(len(self.button()['callback_data'].encode()), 64); self.assertIn('?open=' + c, self.button(-1)['url'])
         self.assertEqual(self.tap(self.button()['callback_data']), 2); self.assertEqual(self.tg['calls'][-2:], ['answerCallbackQuery', 'editMessageText'])
         self.assertEqual(self.fake.posts, []); self.assertEqual(self.row(c)['ward'], 'Phường Phú Mỹ')
         self.assertIn('Gửi hàng, phí', self.app.admin_orders_page({'open': c})); self.tap(self.button()['callback_data'])
@@ -62,12 +59,12 @@ class ReviewTests(test_ghtk.GhtkTests):
         form = dict(name='Khách', phone='0912345678', address='99 Lê Lợi', ward='Phú Mỹ', province='TP. Hồ Chí Minh'); self.assertTrue(self.app.edit_address(c, form)[0])
         self.tap(old); self.assertIn('đã được sửa', self.tg['sent'][-1]['text']); self.assertTrue(self.app.address_review(self.row(c))['locked'])
         self.app.review_once(); self.assertEqual(self.tg['calls'].count('sendMessage'), 2); self.tap(self.button(1, -1)['callback_data']); self.assertFalse(self.app.address_review(self.row(c))['locked'])
-        self.assertEqual(self.row(c)['ward'], 'Phú Mỹ'); self.app.edit_address(c, {**form, 'address': '100 Lê Lợi'}); self.assertTrue(self.app.address_review(self.row(c))['locked'])
+        self.assertEqual((self.row(c)['ward'], self.row(c)['ward_picked']), ('Phường Bình Dương', 1)); self.app.edit_address(c, {**form, 'address': '100 Lê Lợi'}); self.assertTrue(self.app.address_review(self.row(c))['locked'])
         self.app.edit_address(c, {**form, 'ward': 'Phường Phú Mỹ'}); self.assertTrue(self.app.ship_create(c)[0])
     def test_admin_button(self):
         c = self.bad(ward='Không Có'); v = self.app.address_review(self.row(c)); self.assertEqual(len(v['choices']), 1)
         self.assertIn('không hợp lệ', self.app.admin_ship_action('approve', {'code': c, 'mark': v['mark'], 'choice': '5'}, {})[0])
-        self.assertIn('Giờ tạo', self.app.admin_ship_action('approve', {'code': c, 'mark': v['mark'], 'choice': '0'}, {})[0]); self.assertTrue(self.app.ship_create(c)[0])
+        self.assertIn('Giờ gửi hàng được', self.app.admin_ship_action('approve', {'code': c, 'mark': v['mark'], 'choice': '0'}, {})[0]); self.assertTrue(self.app.ship_create(c)[0])
     def test_refusal_and_missing_fee_are_reported(self):
         c = self.bad(ward='Phường Phú Mỹ'); self.app.review_once(); self.assertEqual(self.tg['sent'], []); self.fake.mode = 'refuse'
         for n in (1, 2):
@@ -77,7 +74,7 @@ class ReviewTests(test_ghtk.GhtkTests):
         new = [s for s in self.tg['sent'][n:] if d in s['text']]; self.assertEqual(len(new), 1); self.assertIn('không báo được phí: Sai tỉnh', new[0]['text']); self.assertNotIn('callback_data', str(new))
     def test_unclear_shipment_can_still_be_checked(self):
         c = self.order(); self.fake.mode = 'lost'; self.app.ship_create(c); self.fake.mode = 'ok'
-        with self.app.store.connect() as db: db.execute("UPDATE orders SET ward='B' WHERE code=?", (c,))
+        with self.app.store.connect() as db: db.execute("UPDATE orders SET ward='Phường B' WHERE code=?", (c,))
         self.assertTrue(self.app.ship_create(c)[0]); self.assertEqual(len(self.fake.orders), 1)
     def test_unpaid_old_and_failed_sending(self):
         self.bad(status='pending'); self.bad(paid_at='2026-12-01T10:00:00+07:00', updated_at='2026-12-01T10:00:00+07:00'); self.app.review_once(); self.assertEqual(self.tg['sent'], [])
@@ -89,7 +86,7 @@ class ReviewTests(test_ghtk.GhtkTests):
         self.app.review_poll = lambda o: (time.sleep(.02), polls.append(o), real(o, 0))[2]
         self.app.start_telegram(); self.app.start_review(); end = time.time() + 5
         while 'sendMessage' not in self.tg['calls'] and time.time() < end: time.sleep(.02)
-        d = next(s for s in self.tg['sent'] if 'cần duyệt' in s['text'])['reply_markup']['inline_keyboard'][0][0]['callback_data']
+        d = next(s for s in self.tg['sent'] if 'cần chọn lại' in s['text'])['reply_markup']['inline_keyboard'][0][0]['callback_data']
         self.tg['updates'] = [{'update_id': 7, 'callback_query': {'id': 'q', 'from': {'id': 42}, 'data': d, 'message': {'message_id': 9, 'chat': {'id': 42}}}}]
         while (self.app.address_review(self.row(c))['locked'] or 8 not in polls) and time.time() < end: time.sleep(.02)
         self.assertFalse(self.app.address_review(self.row(c))['locked']); self.assertIn(8, polls); self.app.review_poll = lambda o: time.sleep(9)

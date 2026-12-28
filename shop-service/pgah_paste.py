@@ -5,10 +5,12 @@ A guess for the owner to look over, never saved on its own: whatever is not cert
 import re
 import unicodedata
 
-from pgah_review import PLACE_RE, PROVINCE, bare_province, full_ward, plain
-from pgah_wards import WARDS
+import pgah_address
+from pgah_address import PROVINCE, bare_province, plain
+from pgah_review import PLACE_RE
 
 MAX_TEXT = 2000
+MAX_PARTS = 30
 EMAIL = re.compile(r'[\w.+\-]{1,64}@[\w\-]+(?:\.[\w\-]+)+', re.A)
 PHONE = re.compile(r'(?<![\w])(?:\+?84[ .\-]?0?|0)[ .\-]?(?:[35789](?:[ .\-]?\d){8}|2(?:[ .\-]?\d){9})(?!\d)')
 UNIT = r'(?:bộ|bo|cái|cai|máy|may|sp)\b(?:\s+(?:elm\s*327|obd\s*2?|máy|đọc lỗi|thiết bị))*'
@@ -17,9 +19,10 @@ COD = re.compile(r'\b(?:ship\s*)?cod\b|thu hộ|(?:trả|thanh toán|thu)\s*(?:t
 PAID = re.compile(r'(?:(?:mình|(?<!chí )(?<!chi )minh|em|anh|chị|tôi)\s+)?(?:(?:đã|da)\s*)?\b(?:ck\b|chuyển khoản|chuyen khoan|chuyển tiền|thanh toán)(?:\s*(?:rồi|xong))?', re.I)
 LABEL = re.compile(r'^\s*(?:họ\s*(?:và|&)?\s*tên|tên(?:\s*(?:người nhận|khách(?: hàng)?|kh))?|người nhận|sđt|sdt|đt|dt|số\s*(?:điện thoại|đt)|điện thoại|phone|tel|'
                    r'địa chỉ(?:\s*(?:nhận hàng|giao hàng|nhận|giao))?|đ/c|đc|dc|e-?mail|gmail|mail|ghi chú|số lượng|sl)\s*[:\-–.]*\s*(?=$|[:\-–]|\S)', re.I)
-CHAT = re.compile(r'^(?:shop ơi|ad ơi|dạ|vâng|ok|nhé|nha|ạ|giúp (?:mình|em|anh)|cho (?:mình|em|anh)|ship(?: về)?|giao(?: về| tới| đến)?|gửi(?: về| tới| đến)?|cảm ơn.*|thanks?)\s*[.!]*$', re.I)
+CHAT = re.compile(r'^(?:shop ơi|ad ơi|dạ|vâng|ok|(?:nhé|nha|ạ)(?: (?:shop|ad|em|anh|chị))?|giúp (?:mình|em|anh)|cho (?:mình|em|anh)|ship(?: về)?|giao(?: về| tới| đến)?|gửi(?: về| tới| đến)?|cảm ơn.*|thanks?)\s*[.!]*$', re.I)
 WARD = re.compile(r'(?:phường|phuong|xã|xa|đặc khu|dac khu|thị trấn|p\.|x\.|tt\.)\s*\S', re.I)
-TAIL = re.compile(r'^(?:quận|quan|huyện|huyen|thị xã|thi xa|thành phố|tp|tỉnh|tinh|q\.|h\.|tx\.?)\b', re.I)
+KIND = re.compile(r'phuong|xa|thi|dac|p\d*|x|tt|dk')          # first word of a typed ward
+TYPED = re.compile(rf'{pgah_address.WARD_TYPE} \w')
 
 
 def _words(text):
@@ -46,6 +49,7 @@ def _cut(parts, i, span):
 
 
 def _province(parts):
+    parts[MAX_PARTS:] = []
     for i in range(len(parts) - 1, -1, -1):
         name = PROVINCE.get(bare_province(parts[i]))
         if name:
@@ -61,33 +65,59 @@ def _province(parts):
     return ''
 
 
+def _tail(text):
+    """A district or province with its type, as "huyện Củ Chi" or "q3"."""
+    return re.match(rf'{pgah_address.AREA_TYPE} \w', pgah_address.full(text))
+
+
+def _bare_ok(text):
+    return not re.match(r'\d', text) and not PLACE_RE.search(plain(text))
+
+
 def _ward(parts, province):
-    names = sorted(WARDS.get(province, []), key=len, reverse=True)
-    for i in range(len(parts) - 1, -1, -1):          # its full official name, anywhere
-        for name in names:
-            span = _find(parts[i], name)
-            if span:
-                _cut(parts, i, span)
-                return name
+    """(what was typed, its [Hit]), taken out of the parts."""
+    parts[MAX_PARTS:] = []
+    around = ', '.join(parts)
+    tries = []                                       # (place in the parts, span, text)
+    for i in range(len(parts) - 1, -1, -1):          # "xã X" anywhere in a part, the longest name first
+        words = _words(parts[i])
+        starts = [a for a, w in enumerate(words) if KIND.fullmatch(w[0])]
+        for a in reversed(starts[-9:]):
+            for b in range(min(len(words), a + 8), a, -1):
+                text = parts[i][words[a][1]:words[b - 1][2]]
+                if TYPED.match(pgah_address.full(text)):
+                    tries.append((i, (words[a][1], words[b - 1][2]), text))
+    for i in range(len(parts) - 1, -1, -1):          # only the bare name, as a part of its own; "Tam Xuân 2, Núi Thành" starts with the ward
+        for k in (i - 1, i):
+            if k >= 0 and _bare_ok(parts[k]) and (k == i or province and all(
+                    pgah_address.bare(parts[i]) == pgah_address.bare(h.was.split(', ')[1]) if h.was else False
+                    for h in pgah_address.resolve(parts[k], province, parts[i]) or [pgah_address.Hit('', '')])):
+                tries.append((k, (0, len(parts[k])), parts[k]))
+    for i, span, text in tries:
+        if province:
+            hits = pgah_address.resolve(text, province, around)
+        else:                                        # no province in the message: the district has to tell
+            rest = [p for k, p in enumerate(parts) if k != i and _tail(p)]
+            found = [h for h in pgah_address.search(' '.join([text, *rest])) if pgah_address.bare(text) in (pgah_address.bare(h.ward), pgah_address.bare(h.was.split(',')[0]))]
+            hits = found if len(found) == 1 else []
+        if hits:
+            _cut(parts, i, span)
+            return text, hits
     for i in range(len(parts) - 1, -1, -1):
-        if WARD.match(parts[i]):                     # a ward of before July 2025, or one GHTK has to judge
-            return parts.pop(i)
-    for i in range(len(parts) - 1, -1, -1):          # only the bare name, as a part of its own
-        name = full_ward(parts[i], province) if not re.search(r'\d', parts[i]) else None
-        if name:
-            del parts[i]
-            return name
-    return ''
+        if WARD.match(parts[i]):                     # a name the list does not have
+            return parts.pop(i), []
+    return '', []
 
 
 def _is_name(text):
-    return not re.search(r'\d', text) and 1 <= len(text.split()) <= 6 and not PLACE_RE.search(plain(text)) and not WARD.match(text) and not TAIL.match(text)
+    return not re.search(r'\d', text) and 1 <= len(text.split()) <= 6 and not PLACE_RE.search(plain(text)) and not WARD.match(text) and not _tail(text)
 
 
 def parse(text):
-    """{name, phone, email, address, ward, province, qty, pay}; an unknown field is ''."""
+    """{name, phone, email, address, ward, province, was, ward_picked, qty, pay}; an unknown field is ''.
+    `ward_picked` is '1' when the ward is certain, and `was` then holds the old name the buyer used."""
     text = unicodedata.normalize('NFC', str(text or ''))[:MAX_TEXT]
-    out = dict.fromkeys(('name', 'phone', 'email', 'address', 'ward', 'province'), '')
+    out = dict.fromkeys(('name', 'phone', 'email', 'address', 'ward', 'province', 'was', 'ward_picked'), '')
 
     def take(pattern):
         nonlocal text
@@ -122,6 +152,10 @@ def parse(text):
         named = parts.pop(0)
     out['name'] = named
     out['province'] = _province(parts)
-    out['ward'] = _ward(parts, out['province'])
+    out['ward'], hits = _ward(parts, out['province'])
+    if len(hits) == 1:
+        out.update(zip(('ward', 'province', 'was'), hits[0]), ward_picked='1')
+        beside = {pgah_address.bare(x) for x in hits[0].was.split(',')[1:]} | {bare_province(hits[0].province)}
+        parts = [p for p in parts if not _tail(p) and (pgah_address.bare(p) not in beside or re.search(r'\d', p))]     # the old district goes with the old name
     out['address'] = ', '.join(parts)
     return out

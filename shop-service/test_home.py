@@ -37,7 +37,7 @@ class HomeTests(test_ghtk.GhtkTests):
         self.assertIn('Đã lưu giá nhập 180.000đ', call('/sales?' + h['Location'].split('?')[1])[1].decode())
     def test_empty(self):
         page = self.app.admin_home_page()
-        self.assertIn('Hôm nay đã xong việc', page); self.assertIn('Không còn việc nào chờ', page); self.assertIn('Chưa đếm', page)
+        self.assertIn('Đã xong việc hôm nay', page); self.assertIn('Không còn việc nào chờ', page); self.assertIn('Chưa đếm', page)
 
     def test_every_job_has_its_button(self):
         a, b = self.order(**WHO), self.order(**WHO)
@@ -46,17 +46,17 @@ class HomeTests(test_ghtk.GhtkTests):
         with self.app.store.connect() as db:
             db.execute("INSERT INTO kols(created_at,name,phone,email,status,source,token) VALUES(?,'Kênh Xe','0987654321','b@example.com','pending','web','t1')", (now_iso(),))
         page = self.app.admin_home_page()
-        self.assertIn('2 đơn cần gửi hàng', page); self.assertIn(f'/ship?code={a}&amp;code={b}', page); self.assertIn('Gửi tất cả', page)
-        self.assertIn('Địa chỉ cần duyệt', page); self.assertIn(locked, page); self.assertNotIn('Khách <i>', page)
+        self.assertIn('3 đơn chờ gửi hàng', page); self.assertIn(f'name="code" value="{a}"><input type="hidden" name="code" value="{b}">', page); self.assertIn('Gửi cả 2 đơn', page)
+        self.assertIn('Có 4 nơi tên “Phú Mỹ”', page); self.assertIn('Tân Mỹ (Quận 7 cũ)', page); self.assertIn(locked, page); self.assertNotIn('Khách <i>', page)
         self.assertIn('KOL đăng ký mới', page); self.assertIn('href="tel:', page); self.assertIn('Đã xử lý', page)
-        self.assertIn('Hôm nay có 4 việc cần làm', page)
+        self.assertIn('Khách hẹn mai', page); self.assertIn('Chuyển khoản</span><b>4 đơn', page); self.assertIn('0 đơn chờ khách chuyển', page)
         call = self.web()
         st, _, h = call('/ship/seen', {'code': late, 'back': 'home'})
         self.assertEqual(st, 303); self.assertIn('/admin?msg=', h['Location'])
-        self.assertIn('Hôm nay có 3 việc cần làm', self.app.admin_home_page())
+        self.assertNotIn('Khách hẹn mai', self.app.admin_home_page())
         with self.app.store.connect() as db:         # GHTK reports the delay again: back on the list
             db.execute('UPDATE orders SET ship_status_at=? WHERE code=?', ('2030-01-01T00:00:00+07:00', late))
-        self.assertIn('Hôm nay có 4 việc cần làm', self.app.admin_home_page())
+        self.assertIn('Khách hẹn mai', self.app.admin_home_page())
 
     def test_approving_from_home_does_not_ship(self):
         c = self.order(name='A', address='thôn 3', ward='Phú Mỹ', province='TP. Hồ Chí Minh')

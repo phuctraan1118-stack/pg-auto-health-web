@@ -12,6 +12,8 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
+import pgah_address
+
 log = logging.getLogger('pgah-shop.ghtk')
 VN = timezone(timedelta(hours=7))
 
@@ -65,8 +67,8 @@ WARD_FULL = {'p': 'Phường', 'x': 'Xã', 'tt': 'Thị trấn'}
 
 
 def clean_order(order):
-    """Copy of the order as it is sent to GHTK: tidy commas and spaces, "P. X" as
-    "Phường X", Vietnamese phone starting with 0."""
+    """Copy of the order as it is sent to GHTK: tidy commas and spaces, Vietnamese phone starting with 0,
+    and the ward by its present name when what was typed can only mean one. `hits` keeps the candidates."""
     o = dict(order)
     for k in ('address', 'ward', 'province'):
         text = re.sub(r'\s+', ' ', unicodedata.normalize('NFC', o[k] or ''))
@@ -74,6 +76,11 @@ def clean_order(order):
     m = WARD_SHORT_RE.match(o['ward'])
     if m:
         o['ward'] = f'{WARD_FULL[m[1].lower()]} {o["ward"][m.end():]}'
+    o['hits'] = pgah_address.resolve(o['ward'], o['province'], f'{o["address"]}, {o.get("district") or ""}', o.get('ward_picked'))
+    if len(o['hits']) == 1:
+        o['ward'], o['district'] = o['hits'][0].ward, ''
+    if o['hits'] and pgah_address.bare_province(o['province']) != pgah_address.plain(o['hits'][0].province):
+        o['province'] = o['hits'][0].province
     digits = re.sub(r'\D', '', o['phone'] or '')
     m = re.fullmatch(r'840?([1-9]\d{8,9})', digits)
     if m:

@@ -64,7 +64,7 @@ class GhtkTests(unittest.TestCase):
     def order(self, **kw):
         self.n += 1; code = 'PG%08d' % (10000000 + self.n)
         v = dict(code=code, created_at=shop.now_iso(), updated_at='x', status='paid', sku='S', qty=2, unit_price=349000, shipping_fee=0,
-                 amount=698000, name='Khách <b>', phone='0912345678', email='k@x.vn', address='1 Đường A', ward='Xã B', province='Lâm Đồng', method='bank')
+                 amount=698000, name='Khách <b>', phone='0912345678', email='k@x.vn', address='1 Đường A', ward='Xã Đạ Tẻh', province='Lâm Đồng', method='bank')
         v.update(kw)
         with self.app.store.connect() as db:
             db.execute(f"INSERT INTO orders({','.join(v)}) VALUES({','.join('?' * len(v))})", list(v.values()))
@@ -98,7 +98,7 @@ class GhtkTests(unittest.TestCase):
     def test_refusal_returns_to_queue(self):
         c = self.order(); self.fake.mode = 'refuse'; ok, msg = self.app.ship_create(c)
         self.assertFalse(ok); self.assertIn('Sai địa chỉ', msg); self.assertEqual(pgah_admin.bucket(self.row(c)), 'ship')
-        self.fake.mode = 'ok'; self.assertIn('cần duyệt', self.app.ship_create(c)[1]); self.assertEqual(len(self.fake.posts), 1)
+        self.fake.mode = 'ok'; self.assertIn('cần xem lại', self.app.ship_create(c)[1]); self.assertEqual(len(self.fake.posts), 1)
         v = self.app.address_review(self.row(c)); self.assertTrue(self.app.address_approve(c, v['mark'], '0')[0]); self.assertTrue(self.app.ship_create(c)[0])
     def test_bad_token_and_unpaid(self):
         c = self.order(); self.app.cfg.ghtk_token = 'bad'; self.assertIn('mã kết nối', self.app.ship_create(c)[1])

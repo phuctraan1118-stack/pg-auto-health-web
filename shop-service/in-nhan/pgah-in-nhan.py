@@ -25,7 +25,7 @@ from urllib.parse import urlencode
 
 BASE = os.environ.get('PGAH_BASE', 'https://pgautohealth.com').rstrip('/')
 QUEUE = os.environ.get('PGAH_QUEUE', 'A318BT')
-MEDIA = 'w215h300'                  # 76 x 106 mm, the rolls in use; same shape as TikTok's A6 label
+MEDIA = 'w213h283'                  # 75 x 100 mm, the rolls in use (added to the queue's PPD; the maker has no such size)
 HOME = os.environ.get('PGAH_HOME', os.path.expanduser('~/Library/Application Support/pgah-in-nhan'))
 LABEL = 'com.pgautohealth.in-nhan'
 PLIST = os.path.expanduser(f'~/Library/LaunchAgents/{LABEL}.plist')

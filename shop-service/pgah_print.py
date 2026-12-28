@@ -23,12 +23,12 @@ ONLINE_SECONDS = 60
 
 
 def test_label():
-    """A 76 x 106 mm page with a frame, lines and text, as a PDF."""
-    w, h = 215, 300
+    """A 75 x 100 mm page with a frame, lines and text, as a PDF."""
+    w, h = 213, 283
     text = lambda size, y, words: f'BT /F1 {size} Tf 18 {y} Td ({words}) Tj ET'
-    bars = ' '.join(f'{18 + i * 3} 90 {1 + i % 2} 60 re f' for i in range(60))
-    body = '\n'.join(['1.5 w 6 6 203 288 re S', text(18, 262, 'PG AUTO HEALTH'), text(13, 238, 'Nhan in thu'),
-                      text(10, 214, 'Kho 76 x 106 mm'), text(10, 198, f'{datetime.now(VN):%d/%m/%Y %H:%M}'), bars, text(8, 30, 'Thay du 4 canh khung la dat.')]).encode()
+    bars = ' '.join(f'{18 + i * 3} 80 {1 + i % 2} 60 re f' for i in range(60))
+    body = '\n'.join(['1.5 w 6 6 201 271 re S', text(18, 246, 'PG AUTO HEALTH'), text(13, 222, 'Nhan in thu'),
+                      text(10, 198, 'Kho 75 x 100 mm'), text(10, 182, f'{datetime.now(VN):%d/%m/%Y %H:%M}'), bars, text(8, 30, 'Thay du 4 canh khung la dat.')]).encode()
     parts = [b'<</Type/Catalog/Pages 2 0 R>>', b'<</Type/Pages/Kids[3 0 R]/Count 1>>',
              f'<</Type/Page/Parent 2 0 R/MediaBox[0 0 {w} {h}]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>'.encode(),
              b'<</Length %d>>stream\n%s\nendstream' % (len(body), body), b'<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>']

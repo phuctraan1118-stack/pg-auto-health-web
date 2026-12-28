@@ -43,6 +43,8 @@ class Handler(BaseHTTPRequestHandler):
                 q == {**q, 'grant_type': 'authorized_code', 'auth_code': 'good'} if path.endswith('get')
                 else q == {**q, 'grant_type': 'refresh_token', 'refresh_token': f'refresh{s.serial}'})
             return self.out(self.tokens(s)) if good else self.out(code=36004004, message='bad code')
+        if path == '/label.pdf':
+            self.send_response(200); self.end_headers(); self.wfile.write(s.pdf); return None
         pairs = ''.join(k + q[k] for k in sorted(q) if k != 'sign')
         want = hmac.new(SECRET.encode(), (SECRET + path + pairs).encode() + body + SECRET.encode(), hashlib.sha256).hexdigest()
         if q.get('sign') != want or abs(time.time() - int(q['timestamp'])) > 300:
@@ -60,6 +62,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/order/202309/orders/search':
             rows = sorted((o for o in s.orders if o['update_time'] >= data['update_time_ge']), key=lambda o: o['update_time'])
             return self.page(q, rows, 'orders', lambda o: o)
+        if path == '/order/202309/orders':
+            return self.out({'orders': [o for o in s.orders if o['id'] in q['ids'].split(',')]})
+        if path.startswith('/fulfillment/202309/packages/'):
+            return self.fulfil(path.split('/')[4], path.split('/')[5], data)
         if path == '/product/202309/inventory/search':
             return self.out({'inventory': [{'product_id': p['id'], 'skus': [{
                 'id': p['sku'], 'total_available_quantity': p['qty'], 'total_committed_quantity': 0,
@@ -88,6 +94,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.out()
         return self.out(code=404, message='unknown path')
 
+    def fulfil(self, package, what, data):
+        s = self.server.shop
+        o = next((o for o in s.orders if package in [p['id'] for p in o.get('packages', ())]), None)
+        if o is None: return self.out(code=21011001, message='Package not found')
+        if what == 'ship':
+            if s.ship_error: return self.out(code=s.ship_error, message='refused')
+            if o['status'] != 'AWAITING_SHIPMENT': return self.out(code=21011040, message='already shipped')
+            s.shipped.append((package, data))
+            o.update(status='AWAITING_COLLECTION', tracking_number='86' + package, shipping_provider='J&T Express')
+            return self.out(http=502) if s.lost else self.out()
+        if s.label_error: return self.out(code=s.label_error, message='no label')
+        if o['status'] == 'AWAITING_SHIPMENT': return self.out(code=21042104, message='not shipped')
+        self.out({'doc_url': s.url + '/label.pdf', 'tracking_number': o['tracking_number']})
+
     def page(self, q, rows, field, view):
         start = int(q.get('page_token') or 0)
         size = min(int(q['page_size']), self.server.shop.page)
@@ -104,6 +124,7 @@ class FakeTikTok:
         self.serial, self.access, self.life, self.user_type = 0, '', 7 * 86400, 0
         self.region, self.shop_id, self.page = 'VN', 'S1', 50
         self.down, self.promotion, self.stock_error = False, False, 0
+        self.shipped, self.ship_error, self.label_error, self.lost, self.pdf = [], 0, 0, False, b'%PDF-1.4 label'
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.server.shop = self
         threading.Thread(target=self.server.serve_forever, args=(.02,), daemon=True).start()
@@ -119,6 +140,20 @@ class FakeTikTok:
             if take and p['sku'] == sku:
                 p['qty'] -= units
         return order
+
+    def order(self, ref, sku='K1', units=1, **kw):
+        """An order as the real one looks when TikTok ships it."""
+        o = self.buy(sku, units, **{k: kw.pop(k) for k in ('status', 'at') if k in kw})
+        o.update({'id': ref, 'shipping_type': 'TIKTOK', 'fulfillment_type': 'FULFILLMENT_BY_SELLER', 'is_cod': True, 'packages': [{'id': '55' + ref[-6:]}],
+                  'payment': {'currency': 'VND', 'total_amount': str(349000 * units)}, 'rts_sla_time': int(time.time()) + 86400,
+                  'recipient_address': {'name': 'V** Bi Mat', 'phone_number': '(+84)912***678', 'full_address': '12 Pho Kin', 'district_info': [
+                      {'address_level': 'L0', 'address_name': 'Việt Nam'}, {'address_level': 'L1', 'address_name': 'Thành phố Hải Phòng'}]}}, **kw)
+        for i in o['line_items']: i['product_name'] = 'Bộ ELM327'
+        return o
+
+    def set(self, order, status):
+        order.update(status=status, update_time=int(time.time()))
+        for i in order['line_items']: i['display_status'] = status
 
     def pushes(self):
         return [b['skus'][0]['inventory'][0]['quantity'] for p, b, _ in self.calls if p.endswith('/inventory/update')]

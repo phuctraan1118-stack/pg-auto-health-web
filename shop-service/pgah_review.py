@@ -220,16 +220,20 @@ class ReviewMixin:
         chat = str((message.get('chat') or {}).get('id', ''))
         reply = lambda method, payload: call(c.tg_endpoint, c.tg_token, method, payload)
         m = re.fullmatch(r'a:(PG[A-Z0-9]{6,16}):([0-9a-f]{16}):(\d)', str(q.get('data') or ''))
+        tiktok = re.fullmatch(r'([tp]):(\d{15,22})', str(q.get('data') or ''), re.A)
         who = str((q.get('from') or {}).get('id', ''))
         # In a private chat the chat id is the owner's own id; in a group its members may approve.
-        if chat != str(c.tg_chat) or (not chat.startswith('-') and who != chat) or not m:
+        if chat != str(c.tg_chat) or (not chat.startswith('-') and who != chat) or not (m or tiktok):
             text, ok = 'Không có quyền duyệt.', False
             log.warning('telegram approval ignored')
+        elif tiktok:
+            ok, text, more = self.tiktok_tap(tiktok[1], tiktok[2])
         else:
             ok, text = self.address_approve(m[1], m[2], m[3])
+            more = {'text': 'Mở để tạo vận đơn', 'url': f'{c.public_base}{ADMIN}?open={m[1]}'}
         for method, payload in [('answerCallbackQuery', {'callback_query_id': q.get('id'), 'text': text[:190], 'show_alert': not ok})] + ([
                 ('editMessageText', {'chat_id': c.tg_chat, 'message_id': message.get('message_id'), 'text': text,
-                                     'reply_markup': {'inline_keyboard': [[{'text': 'Mở để tạo vận đơn', 'url': f'{c.public_base}{ADMIN}?open={m[1]}'}]]}})] if ok else []):
+                                     'reply_markup': {'inline_keyboard': [[more]]}})] if ok else []):
             try:
                 reply(method, payload)
             except TelegramError as exc:

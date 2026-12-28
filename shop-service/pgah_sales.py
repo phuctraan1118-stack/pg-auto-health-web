@@ -221,6 +221,7 @@ class SalesMixin:
         with self.store.connect() as db:
             typed = {r['code'] for r in db.execute("SELECT DISTINCT code FROM events WHERE kind='created_by_hand'")}
             placed = [r for r in db.execute("SELECT code, status, amount, fulfilment FROM orders WHERE substr(created_at,1,10) BETWEEN ? AND ?", (a.isoformat(), b.isoformat())) if r['code'] not in typed]
+            unknown = db.execute("SELECT COUNT(*) FROM orders WHERE status='paid' AND method='tiktok' AND channel_income IS NULL AND fulfilment NOT IN ('cancelled','returned')").fetchone()[0]
             tiktok = db.execute("SELECT COUNT(*) FROM orders WHERE status='cod' AND method='tiktok' AND fulfilment IN ('new','shipped')").fetchone()[0]
             waiting, owed = db.execute("SELECT COUNT(*), COALESCE(SUM(amount),0) FROM orders WHERE status='cod' AND method<>'tiktok' AND fulfilment IN ('new','shipped')").fetchone()
             kols = {k['code']: k['name'] for k in db.execute('SELECT code, name FROM kols WHERE code IS NOT NULL')}
@@ -248,6 +249,8 @@ class SalesMixin:
         notes = []
         if waiting:
             notes.append(f'Chưa tính {waiting} đơn COD chưa giao xong, tổng {money(owed)}. Tiền tự vào đây khi GHTK báo đã giao.')
+        if unknown:
+            notes.append(f'{unknown} đơn TikTok chưa có số tiền TikTok trả về, nên phí TikTok ở đây còn thiếu. Nhập ở trang từng đơn.')
         if tiktok:
             notes.append(f'Chưa tính {tiktok} đơn TikTok chưa giao xong. Tiền vào đây khi bấm Khách đã nhận hàng ở trang đơn.')
         if void:

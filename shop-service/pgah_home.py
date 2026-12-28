@@ -14,7 +14,10 @@ import pgah_users
 from pgah_admin import ADMIN, MAX_BULK, ORDER_CODE_RE, PREFIX, VN, bucket, money, order_matches, plain, uncertain, when
 from pgah_icons import icon
 from pgah_pages import SIZE
+from pgah_print import PRINTER
 from pgah_sales import VOID, chart
+from pgah_ttorder import ORDER_URL
+from pgah_ttship import clock
 
 WEEKDAYS = ('Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ Nhật')
 PAY_NOTICE_DAYS = 5         # days before the KOL pay day
@@ -48,6 +51,7 @@ class HomeMixin:
             since = (datetime.now(VN) - timedelta(days=MAIL_DAYS)).isoformat(timespec='seconds')
             out['mails'] = db.execute("SELECT m.kind, o.code, o.name FROM mail_log m JOIN orders o ON o.code=m.code WHERE m.sent_at IS NULL AND m.next_at IS NULL"
                                       " AND m.tries>0 AND m.kind<>'shop' AND o.fulfilment IN ('new','shipped','done') AND o.updated_at>=? ORDER BY o.updated_at DESC", (since,)).fetchall()
+            out['tiktok'] = self.tiktok_waiting(db)
             sync = self._setting(db, 'tiktok_sync') or {}
             out['due'], out['pay_day'] = 0, pgah_kol.next_pay_day(datetime.now(VN).date())
             if (out['pay_day'] - datetime.now(VN).date()).days <= PAY_NOTICE_DAYS:
@@ -78,6 +82,13 @@ class HomeMixin:
             text = self.fee_text(rows) if self.cfg.ghtk_ready else ''
             out.append(('truck', '', many, text, link('Xem đơn', order(w['ship'][0]) if n == 1 else f'{ADMIN}?tab=todo')
                         + (link('Gửi hàng' if n == 1 else 'Gửi tất cả' if n <= MAX_BULK else f'Gửi {MAX_BULK} đơn đầu', href, '') if self.cfg.ghtk_ready else '')))
+        for r in w['tiktok'][:EACH]:
+            text = f'<p>{r["qty"]} bộ, {money(r["amount"])}{", " + e(r["province"]) if r["province"] else ""}.' + (f' Cần xử lý trước {clock(r["due"])}.' if r['due'] else '') + '</p>'
+            out.append(('store', 'stop' if r['error'] else 'go', 'Chưa đặt được hãng cho đơn TikTok' if r['error'] else 'Đơn TikTok mới, chờ duyệt', text + (f'<p>{e(r["error"])}</p>' if r['error'] else ''),
+                        f'<a class="btn soft" target="_blank" rel="noopener" href="{ORDER_URL}{e(r["ref"])}">Mở trên TikTok</a>'
+                        + self.tiktok_form('approve', r['ref'], 'Duyệt lại' if r['error'] else 'Duyệt', back='home')))
+        if len(w['tiktok']) > EACH:
+            out.append(('store', '', f'Còn {len(w["tiktok"]) - EACH} đơn TikTok chờ duyệt', '<p>Duyệt các đơn trên trước, đơn còn lại sẽ hiện ra.</p>', ''))
         for r in w['hand'][:EACH]:
             out.append(('store', 'wait', f'Đơn TikTok chờ giao cho {r["carrier"]}', f'<p>{e(r["code"])}, {r["qty"]} bộ, mã vận đơn {e(r["carrier_code"])}.</p>',
                         link('Xem đơn', order(r)) + self.tiktok_step(r, 'shipped', 'Đã đưa cho hãng', back='home')))
@@ -223,10 +234,11 @@ class HomeMixin:
         rows = [
             ('bank', 'Nhận tiền qua SePay', 'Tài khoản nhận tiền, đơn tự xác nhận khi tiền vào', bank, f'{ADMIN}/bank', 'Cài đặt'),
             ('truck', 'Giao Hàng Tiết Kiệm', 'Tính phí, tạo vận đơn, tự cập nhật trạng thái', good if c.ghtk_ready else off, '', ''),
-            ('telegram', 'Telegram', 'Báo đơn mới và duyệt địa chỉ', (bad if tg_bad else good) if c.tg_ready else off, f'{ADMIN}/telegram', 'Cài đặt'),
+            ('telegram', 'Telegram', 'Báo đơn mới, duyệt địa chỉ và đơn TikTok', (bad if tg_bad else good) if c.tg_ready else off, f'{ADMIN}/telegram', 'Cài đặt'),
             ('mail', 'Mail cho khách', 'Xác nhận đơn, mã vận đơn, báo đã giao', good if self.mail_ready else off, '', ''),
             ('zalo', 'Bot Zalo và khung chat web', 'Trả lời khách tự động', None, PREFIX.replace('shop', 'zalo') + '/admin', 'Mở'),
-            ('store', 'TikTok Shop', 'Sản phẩm và tồn kho', tiktok, pgah_channels.CHANNELS, 'Mở'),
+            ('store', 'TikTok Shop', 'Sản phẩm, tồn kho và đơn hàng', tiktok, pgah_channels.CHANNELS, 'Mở'),
+            ('print', 'Máy in nhãn', 'Tự in nhãn đơn TikTok sau khi duyệt', off if self.printer() is None else good if self.printer_online() else ('wait', 'Máy Mac đang tắt'), PRINTER, 'Cài đặt'),
             ('user', 'Máy chủ app', 'Tài khoản người dùng app', good if c.app_api_ready else off, '', '')]
         items = []
         for pic, title, note, state, href, button in rows:

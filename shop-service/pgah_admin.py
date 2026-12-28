@@ -530,6 +530,8 @@ class AdminMixin:
 
     def label_pdf(self, code):
         r = self.order_row(code)
+        if r is not None and r['method'] == 'tiktok':
+            return self.tiktok_label(r['channel_ref'])
         if r is None or not r['ship_label'] or not self.cfg.ghtk_ready:
             return None, 'Đơn này chưa in nhãn được.'
         try:

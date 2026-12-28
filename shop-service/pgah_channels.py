@@ -137,8 +137,9 @@ class ChannelsMixin:
             last, count = self._setting(db, 'tiktok_orders'), self._setting(db, 'stock')
         started = time.time()
         since = (last or started - FIRST_DAYS * 86400) - OVERLAP_SECONDS
-        rows = []
+        rows, seen = [], []
         for o in self.tiktok.orders(since):
+            seen.append(o)
             units = {}
             for item in o.get('line_items') or ():      # one line is one unit
                 gone = 'CANCELLED' in (o.get('status'), item.get('display_status'))
@@ -154,6 +155,7 @@ class ChannelsMixin:
                     db.execute('UPDATE stock_holds SET base=? WHERE ref=?', (hand['base'], same['ref']))
                     db.execute('DELETE FROM stock_holds WHERE ref=?', (hand['ref'],))
             self._keep(db, 'tiktok_orders', started)
+        self.tiktok_seen(seen)
 
     def _pull_products(self):
         rows = []
@@ -292,6 +294,7 @@ class ChannelsMixin:
             count, left = self._setting(db, 'stock'), self.stock_left(db)
             db.execute('DELETE FROM stock_holds WHERE sku_id<>?', (HAND,))
             db.execute('DELETE FROM channel_skus')
+            db.execute("DELETE FROM tiktok_ship WHERE state='ask'")
             if count is not None:                       # TikTok sales so far stay off the shared number
                 count['n'] += left - self.stock_left(db)
                 self._keep(db, 'stock', count)

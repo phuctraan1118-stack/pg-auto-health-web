@@ -27,6 +27,7 @@ Endpoints
   GET  /api/shop/admin/telegram         order messages to the owner; POST test
   GET  /api/shop/admin/users            app accounts; POST gift | remove-device | sign-out | lock | unlock
   GET  /api/shop/admin/channels         shared stock count and TikTok Shop products, see pgah_channels.py; POST <action>
+  GET  /api/shop/print/next   next label for the printer's Mac (its own secret), POST /api/shop/print/done its result
   GET  /api/shop/admin/channels/tiktok  TikTok sends the owner back here after the consent page
   GET  /api/shop/admin/label/<code>     GHTK label PDF
   POST /api/shop/admin/orders/<code>    set fulfilment status (signed in)
@@ -74,6 +75,8 @@ import pgah_email
 import pgah_ghtk
 import pgah_tiktok
 import pgah_ttorder
+import pgah_ttship
+import pgah_print
 
 VN = timezone(timedelta(hours=7))
 PREFIX = '/api/shop'
@@ -294,7 +297,7 @@ class Store:
             os.makedirs(folder, exist_ok=True)
         with self.connect() as db:
             db.executescript(SCHEMA + pgah_telegram.SCHEMA + pgah_review.SCHEMA + pgah_mail.SCHEMA + pgah_login.SCHEMA
-                             + pgah_channels.SCHEMA)
+                             + pgah_channels.SCHEMA + pgah_ttship.SCHEMA)
             columns = {r['name'] for r in db.execute('PRAGMA table_info(orders)')}
             if 'method' not in columns:
                 db.execute("ALTER TABLE orders ADD COLUMN method TEXT NOT NULL DEFAULT 'momo'")
@@ -527,7 +530,7 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
           pgah_review.ReviewMixin, pgah_mail.MailMixin, pgah_login.LoginMixin,
           pgah_kol.KolAdminMixin, pgah_sales.SalesMixin, pgah_users.UsersMixin,
           pgah_manual.ManualMixin, pgah_channels.ChannelsMixin, pgah_home.HomeMixin,
-          pgah_ttorder.TikTokOrderMixin):
+          pgah_ttorder.TikTokOrderMixin, pgah_ttship.TikTokShipMixin, pgah_print.PrintMixin):
     def __init__(self, cfg):
         self.cfg = cfg
         self.store = Store(cfg.db_path)
@@ -542,6 +545,8 @@ class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixi
         self.tiktok = pgah_tiktok.TikTok(cfg)
         self.channel_lock = threading.RLock()
         self.channels_wake = threading.Event()
+        self.ship_wake = threading.Event()
+        self.printer_seen = 0
         self.mail_lock = threading.Lock()
         self.login_fails, self.login_sent, self.login_codes = {}, {}, {}
 
@@ -1170,6 +1175,11 @@ def make_handler(app):
             if path == f'{PREFIX}/kol/me':
                 status, payload = app.kol_dashboard((self.headers.get('X-KOL-Token') or '').strip())
                 return self.send(status, payload)
+            if path == f'{PREFIX}/print/next':          # the Mac with the label printer
+                if not app.printer_ok(self.headers.get('Authorization')):
+                    return self.send(401)
+                job = app.print_next()
+                return self.send(200, job[1], 'application/pdf', {'X-Job': job[0]}) if job else self.send(204)
             if path == pgah_login.LOGIN:
                 if app.admin_ok(self.headers.get('Cookie')):
                     return self.send(303, None, extra={'Location': pgah_login.safe_next(self.query().get('next'))})
@@ -1185,7 +1195,7 @@ def make_handler(app):
                 return self.send(200, app.admin_kol_page(self.query()),
                                  'text/html; charset=utf-8')
             if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/new', pgah_ttorder.NEW, f'{PREFIX}/admin/ship', f'{PREFIX}/admin/bank',
-                        f'{PREFIX}/admin/telegram', f'{PREFIX}/admin/users', pgah_channels.CHANNELS, pgah_tiktok.CALLBACK, f'{PREFIX}/admin/sales', f'{PREFIX}/admin/sales.xlsx',
+                        f'{PREFIX}/admin/telegram', f'{PREFIX}/admin/users', pgah_channels.CHANNELS, pgah_print.PRINTER, pgah_tiktok.CALLBACK, f'{PREFIX}/admin/sales', f'{PREFIX}/admin/sales.xlsx',
                         f'{PREFIX}/admin/search', f'{PREFIX}/admin/settings', f'{PREFIX}/admin/fees') \
                     or path.startswith(f'{PREFIX}/admin/label/'):
                 if not app.admin_ok(self.headers.get('Cookie')):
@@ -1212,6 +1222,8 @@ def make_handler(app):
                     return self.send(303, None, extra={'Location': f'{pgah_channels.CHANNELS}?msg={quote(app.tiktok_callback(self.query()))}'})
                 if path == pgah_channels.CHANNELS:
                     return self.send(200, app.admin_channels_page(clean(self.query().get('msg'), 600)), 'text/html; charset=utf-8')
+                if path == pgah_print.PRINTER:
+                    return self.send(200, app.admin_printer_page(self.query()), 'text/html; charset=utf-8')
                 if path == pgah_users.USERS:
                     return self.send(200, app.admin_users_page(self.query()), 'text/html; charset=utf-8')
                 if path.endswith('/sales'):
@@ -1276,6 +1288,16 @@ def make_handler(app):
                     return self.send(400, {'success': False})
                 status, body = app.handle_sepay(self.headers.get('Authorization'), payload)
                 return self.send(status, body)
+            if path == f'{PREFIX}/print/done':
+                if not app.printer_ok(self.headers.get('Authorization')):
+                    return self.send(401)
+                try:
+                    data = json.loads(raw.decode())
+                    assert isinstance(data, dict)
+                except Exception:
+                    return self.send(400, {'error': 'invalid_json'})
+                app.print_done(data)
+                return self.send(204)
             if path == f'{PREFIX}/ghtk/webhook':
                 status, body = app.handle_ghtk(self.query().get('hash'),
                                                parse_body(self.headers.get('Content-Type') or '', raw))
@@ -1325,6 +1347,14 @@ def make_handler(app):
                 action = path.rsplit('/', 1)[1]
                 target = app.tiktok_connect() if action == 'connect' else None
                 return self.send(303, None, extra={'Location': target or f'{pgah_channels.CHANNELS}?msg={quote(app.admin_channels_action(action, form))}'})
+            if path.startswith(pgah_print.PRINTER + '/'):
+                return self.send(303, None, extra={'Location': f'{pgah_print.PRINTER}?msg={quote(app.admin_printer_action(path.rsplit("/", 1)[1], form))}'})
+            if path.startswith(pgah_ttship.ACTION + '/'):
+                msg = app.admin_tiktok_action(path.rsplit('/', 1)[1], form)
+                if form.get('back') == 'home':
+                    return home(msg)
+                code = app.tiktok_code(form.get('ref', ''))
+                return self.send(303, None, extra={'Location': f'{PREFIX}/admin?' + urlencode({**({'open': code} if code else {}), 'msg': msg})})
             if path == f'{PREFIX}/admin/sales/cost':
                 back = {k: form[k] for k in ('range', 'from', 'to') if form.get(k)}
                 return self.send(303, None, extra={'Location': f'{PREFIX}/admin/sales?{urlencode({**back, "msg": app.sales_cost_action(form)})}'})
@@ -1357,6 +1387,7 @@ def main():
     app.start_review()
     app.start_mail()
     app.start_channels()
+    app.start_ship()
     server = ThreadingHTTPServer(('127.0.0.1', cfg.port), make_handler(app))
     log.info('pgah-shop on 127.0.0.1:%s open=%s methods=%s momo_endpoint=%s', cfg.port,
              cfg.accepting, ','.join(cfg.methods) or '-', cfg.momo_endpoint)

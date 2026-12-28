@@ -18,6 +18,7 @@ from urllib.parse import quote, urlencode
 log = logging.getLogger('pgah-shop.tiktok')
 REFRESH_BEFORE = 86400            # access tokens last about seven days
 TOKEN_EXPIRED = 105002
+MAX_LABEL = 5_000_000
 CALLBACK = '/api/shop/admin/channels/tiktok'
 # Statuses in which TikTok accepts a stock change.
 STOCK_OK = ('DRAFT', 'PENDING', 'FAILED', 'ACTIVATE', 'SELLER_DEACTIVATED')
@@ -31,6 +32,11 @@ ERRORS = {
     12052165: 'Tồn kho mới không đủ cho chương trình khuyến mãi trên TikTok.',
     12052308: 'Sản phẩm đang khiếu nại, chưa sửa được.', 12052700: 'Cửa hàng TikTok chưa hoạt động.',
     12052535: 'Cửa hàng TikTok chưa cài kho nhận hàng trả lại.',
+    11021009: 'TikTok không có hãng giao nào nhận gói này.', 11021012: 'TikTok báo địa chỉ khách không hợp lệ.',
+    11021024: 'TikTok báo địa chỉ khách không hợp lệ.', 11021025: 'TikTok báo địa chỉ kho của shop không hợp lệ.',
+    21011007: 'Khách đang yêu cầu hoàn hoặc hủy, xử lý trên TikTok trước.', 21011041: 'Đơn đã bị hủy trên TikTok.',
+    21008025: 'Đơn này do kho TikTok giao, shop không xử lý.', 11034037: 'Hãng giao chưa tạo xong nhãn.',
+    21042104: 'TikTok chưa đặt hãng nên chưa có nhãn.',
 }
 
 
@@ -214,6 +220,38 @@ class TikTok:
         """Orders changed since a unix time, oldest change first."""
         return self._pages('/order/202309/orders/search', 'orders',
                            {'sort_field': 'update_time', 'sort_order': 'ASC'}, {'update_time_ge': int(since)})
+
+    def order(self, order_id):
+        """One order as it is now."""
+        found = self.call('GET', '/order/202309/orders', {'ids': order_id}).get('orders') or ()
+        o = next((o for o in found if str(o.get('id')) == order_id), None)
+        if o is None:
+            raise TikTokError('TikTok không tìm thấy đơn này.')
+        return o
+
+    def ship(self, package_id):
+        """Ask TikTok's courier to take the parcel. In Vietnam pickup or drop-off is set in Seller Center."""
+        self._checked(self.call('POST', f'/fulfillment/202309/packages/{quote(package_id, safe="")}/ship', body={}))
+
+    def label(self, package_id):
+        """(address of the label's PDF, tracking number or ''). Only between booking and pickup."""
+        d = self.call('GET', f'/fulfillment/202309/packages/{quote(package_id, safe="")}/shipping_documents',
+                      {'document_type': 'SHIPPING_LABEL', 'document_size': 'A6'})
+        if not d.get('doc_url'):
+            raise TikTokUnknown('no label address')
+        return d['doc_url'], str(d.get('tracking_number') or '')
+
+    def download(self, url):
+        if not url.startswith(('https://', self.cfg.tiktok_endpoint + '/')):
+            raise TikTokUnknown('strange label address')
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'pgah-shop/1.0'}), timeout=30) as res:
+                pdf = res.read(MAX_LABEL + 1)
+        except (OSError, ValueError) as exc:
+            raise TikTokUnknown(type(exc).__name__) from None
+        if not pdf.startswith(b'%PDF') or len(pdf) > MAX_LABEL:
+            raise TikTokUnknown('the label is not a PDF')
+        return pdf
 
     @staticmethod
     def _checked(data):

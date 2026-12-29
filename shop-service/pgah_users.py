@@ -67,7 +67,7 @@ class _Pinned(http.client.HTTPSConnection):
             raise
 
 
-def call(cfg, path, body=None):
+def call(cfg, path, body=None, base='/v1/admin/users', texts=None):
     u = urlsplit(cfg.app_api_url)
     if u.scheme == 'https':
         make = lambda: _Pinned(u.hostname, u.port or 443, cfg.app_api_cert)
@@ -81,7 +81,7 @@ def call(cfg, path, body=None):
     conn = None
     try:
         conn = make()
-        conn.request('GET' if body is None else 'POST', '/v1/admin/users' + path,
+        conn.request('GET' if body is None else 'POST', base + path,
                      None if body is None else json.dumps(body).encode(), headers)
         answer = conn.getresponse()
         data = json.loads(answer.read(MAX_ANSWER))
@@ -97,7 +97,7 @@ def call(cfg, path, body=None):
         error = data.get('error')
         code = str(error.get('message')) if isinstance(error, dict) else ''
         log.warning('app api: %s %s', answer.status, code[:40])
-        raise AppApiError(ERRORS.get(code, 'Máy chủ app báo lỗi, thử lại sau.'))
+        raise AppApiError((texts or {}).get(code) or ERRORS.get(code, 'Máy chủ app báo lỗi, thử lại sau.'))
     return data
 
 

@@ -26,6 +26,7 @@ Endpoints
   POST /api/shop/admin/ship/<action>    create | link | cancel | again | refresh | address | approve | mail | seen
   GET  /api/shop/admin/bank             receiving account; POST start | confirm | cancel
   GET  /api/shop/admin/telegram         order messages to the owner; POST test
+  GET  /api/shop/admin/errors           failures sent from the app, /file?code= as text; POST mark
   GET  /api/shop/admin/users            app accounts; POST gift | remove-device | sign-out | lock | unlock
   GET  /api/shop/admin/channels         shared stock count and TikTok Shop products, see pgah_channels.py; POST <action>
   GET  /api/shop/print/next   next label for the printer's Mac (its own secret), POST /api/shop/print/done its result
@@ -71,6 +72,7 @@ import pgah_login
 import pgah_mail
 import pgah_review
 import pgah_telegram
+import pgah_errors
 import pgah_users
 import pgah_manual
 import pgah_paste
@@ -550,7 +552,7 @@ def build_message(subject, text, html_body, to, reply_to=None):
 
 class App(pgah_admin.AdminMixin, pgah_bank.BankMixin, pgah_telegram.TelegramMixin,
           pgah_review.ReviewMixin, pgah_mail.MailMixin, pgah_login.LoginMixin,
-          pgah_kol.KolAdminMixin, pgah_sales.SalesMixin, pgah_appsales.AppSalesMixin, pgah_money.MoneyMixin, pgah_users.UsersMixin,
+          pgah_kol.KolAdminMixin, pgah_sales.SalesMixin, pgah_appsales.AppSalesMixin, pgah_money.MoneyMixin, pgah_users.UsersMixin, pgah_errors.ErrorsMixin,
           pgah_manual.ManualMixin, pgah_channels.ChannelsMixin, pgah_home.HomeMixin,
           pgah_ttorder.TikTokOrderMixin, pgah_ttship.TikTokShipMixin, pgah_print.PrintMixin):
     def __init__(self, cfg):
@@ -1222,7 +1224,7 @@ def make_handler(app):
                 return self.send(200, app.admin_kol_page(self.query()),
                                  'text/html; charset=utf-8')
             if path in (f'{PREFIX}/admin', f'{PREFIX}/admin/', f'{PREFIX}/admin/new', *pgah_ttorder.NEW.values(), f'{PREFIX}/admin/ship', f'{PREFIX}/admin/bank',
-                        f'{PREFIX}/admin/telegram', f'{PREFIX}/admin/users', pgah_channels.CHANNELS, pgah_print.PRINTER, pgah_tiktok.CALLBACK, f'{PREFIX}/admin/sales', f'{PREFIX}/admin/sales.xlsx',
+                        f'{PREFIX}/admin/telegram', f'{PREFIX}/admin/users', pgah_errors.ERRORS, pgah_errors.ERRORS + '/file', pgah_channels.CHANNELS, pgah_print.PRINTER, pgah_tiktok.CALLBACK, f'{PREFIX}/admin/sales', f'{PREFIX}/admin/sales.xlsx',
                         f'{PREFIX}/admin/search', f'{PREFIX}/admin/settings', f'{PREFIX}/admin/fees') \
                     or path.startswith(f'{PREFIX}/admin/label/'):
                 if not app.admin_ok(self.headers.get('Cookie')):
@@ -1251,6 +1253,11 @@ def make_handler(app):
                     return self.send(200, app.admin_channels_page(clean(self.query().get('msg'), 600)), 'text/html; charset=utf-8')
                 if path == pgah_print.PRINTER:
                     return self.send(200, app.admin_printer_page(self.query()), 'text/html; charset=utf-8')
+                if path == pgah_errors.ERRORS:
+                    return self.send(200, app.admin_errors_page(self.query()), 'text/html; charset=utf-8')
+                if path == pgah_errors.ERRORS + '/file':
+                    name, text = app.admin_errors_file(self.query().get('code'))
+                    return self.send(200 if name else 404, text, 'text/plain; charset=utf-8', {'Content-Disposition': f'attachment; filename="{name}"'} if name else None)
                 if path == pgah_users.USERS:
                     return self.send(200, app.admin_users_page(self.query()), 'text/html; charset=utf-8')
                 if path.endswith('/sales'):
@@ -1361,6 +1368,10 @@ def make_handler(app):
                 elif error and action == 'add':
                     target['new'] = '1'
                 return self.send(303, None, extra={'Location': f'{PREFIX}/admin/kol?' + urlencode(target)})
+            if path == pgah_errors.ERRORS + '/mark':
+                target = {k: form['back_' + k][:100] for k in ('q', 'tab', 'page') if form.get('back_' + k)}
+                target.update(open=form.get('code', '')[:7], msg=app.admin_errors_action(form))
+                return self.send(303, None, extra={'Location': pgah_errors.ERRORS + '?' + urlencode(target)})
             if path.startswith(pgah_users.USERS + '/'):
                 target = {k: form['back_' + k][:100] for k in ('q', 'tab', 'page') if form.get('back_' + k)}
                 target.update(open=form.get('uid', '')[:128], msg=app.admin_users_action(path.rsplit('/', 1)[1], form))
@@ -1419,6 +1430,7 @@ def main():
     app.start_channels()
     app.start_app_sales()
     app.start_ship()
+    app.start_errors()
     server = ThreadingHTTPServer(('127.0.0.1', cfg.port), make_handler(app))
     log.info('pgah-shop on 127.0.0.1:%s open=%s methods=%s momo_endpoint=%s', cfg.port,
              cfg.accepting, ','.join(cfg.methods) or '-', cfg.momo_endpoint)

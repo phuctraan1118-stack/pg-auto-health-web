@@ -595,9 +595,10 @@ class AdminMixin:
         work = self.work()
         todo = len(work['send']) + len(self.tasks(work))
         orders = len(work['ship']) + len(work['hand']) + len(work['locked']) + len(work['trouble'])
-        kol = len(work['kol'])
+        kol, errors = len(work['kol']), self.errors_new()
+        waiting = kol + errors
         pages = {'home': (ADMIN, 'home', 'Hôm nay', todo), 'orders': (f'{ADMIN}?tab=todo', 'orders', 'Đơn hàng', orders),
-                 'users': (f'{ADMIN}/users', 'user', 'Người dùng app', 0), 'kol': (f'{ADMIN}/kol', 'kol', 'KOL', kol),
+                 'users': (f'{ADMIN}/users', 'user', 'Người dùng app', 0), 'errors': (f'{ADMIN}/errors', 'warn', 'Báo lỗi từ app', errors), 'kol': (f'{ADMIN}/kol', 'kol', 'KOL', kol),
                  'sales': (f'{ADMIN}/sales', 'sales', 'Doanh thu', 0), 'channels': (f'{ADMIN}/channels', 'store', 'Sàn bán hàng', 0),
                  'links': (f'{ADMIN}/settings', 'plug', 'Kết nối', 0)}
 
@@ -610,20 +611,20 @@ class AdminMixin:
             return f'<a{" class=on" if key == active else ""} href="{href}">{icon(pic, 22)}{text}{f"<em>{n}</em>" if n else ""}</a>'
         leave = f'<form method="post" action="{ADMIN}/logout"><button class="nv">{icon("out", 20)}Đăng xuất</button></form>'
         logo = f'<img src="{base}{LOGO}" width="38" height="38" alt="{{}}">'
-        rest = ('users', 'kol', 'channels', 'links')
+        rest = ('users', 'errors', 'kol', 'channels', 'links')
         inner = active in rest
         rest_items = ''.join(map(item, rest)) + leave
         return ('<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="robots" content="noindex">'
                 '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
                 f'<link rel="icon" href="{base}{LOGO}"><title>{html.escape(title)}</title><style>{CSS}</style></head><body><div class="app">'
                 f'<nav class="side" aria-label="Menu chính"><a class="brand" href="{ADMIN}">{logo.format("")}<span>PG Auto Health<small>Quản trị shop</small></span></a>'
-                f'{"".join(map(item, ("home", "orders", "sales")))}<details{" open" if inner else ""}><summary class="nv">{icon("menu", 20)}Khác{f"<b>{kol}</b>" if kol else ""}</summary>{rest_items}</details></nav>'
+                f'{"".join(map(item, ("home", "orders", "sales")))}<details{" open" if inner else ""}><summary class="nv">{icon("menu", 20)}Khác{f"<b>{waiting}</b>" if waiting else ""}</summary>{rest_items}</details></nav>'
                 f'<div class="top"><a href="{ADMIN}">{logo.format("Hôm nay")}</a><form class="find" method="get" action="{ADMIN}/search" role="search">{icon("search", 20)}'
                 f'<label for="q">Tìm khách, số điện thoại, mã đơn</label><input id="q" name="q" type="search" autocomplete="off" value="{html.escape(q)}" placeholder="Tìm khách, số điện thoại, mã đơn">'
                 f'<div class="res" hidden></div></form><a class="btn" href="{ADMIN}/new">{icon("plus", 20)}Thêm đơn</a></div>'
                 f'<main>{main}</main></div><nav class="mb" aria-label="Menu điện thoại">{tab("home")}{tab("orders")}'
                 f'<a class="plus" href="{ADMIN}/new" aria-label="Thêm đơn"><span>{icon("plus", 26)}</span></a>{tab("sales")}'
-                f'<details><summary{" class=on" if inner else ""}>{icon("menu", 22)}Khác{f"<em>{kol}</em>" if kol else ""}</summary><div>{rest_items}</div></details></nav>'
+                f'<details><summary{" class=on" if inner else ""}>{icon("menu", 22)}Khác{f"<em>{waiting}</em>" if waiting else ""}</summary><div>{rest_items}</div></details></nav>'
                 f'<script>{JS}</script></body></html>')
 
     def admin_orders_page(self, query):
